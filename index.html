@@ -62,7 +62,7 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 #sound{position:absolute;bottom:36px;right:80px;z-index:5;background:var(--ac);color:var(--acT);font-weight:600;padding:8px 13px;box-shadow:var(--sh)}
 #ctx{position:fixed;z-index:30;background:var(--pan);border:1px solid var(--line);border-radius:9px;padding:4px;box-shadow:var(--sh);min-width:210px}
 #ctx button{display:block;width:100%;text-align:left;padding:8px 10px}
-#side{grid-area:side;width:290px;background:var(--pan);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+#side{grid-area:side;width:320px;background:var(--pan);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 #side .tabs{display:flex;border-bottom:1px solid var(--line);padding:6px 8px;gap:4px}
 #side .tabs button{flex:1;padding:6px;color:var(--mut)}
 #side .tabs button[aria-pressed=true]{color:var(--tx);background:var(--pan2);font-weight:600}
@@ -113,6 +113,31 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding
 #ring h2{font-size:21px;margin:4px 0 10px}
 #ring .it{padding:9px 0;border-top:1px solid var(--line)}
 @media(prefers-reduced-motion:no-preference){#ring svg{animation:sw .4s infinite alternate ease-in-out}@keyframes sw{from{transform:rotate(-16deg)}to{transform:rotate(16deg)}}}
+.anv{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+.anv .dir{display:inline-block;font-weight:800;letter-spacing:.05em;padding:2px 9px;border-radius:6px;color:#fff;font-size:12.5px}
+.anv h3{margin:8px 0 4px;font-size:15px}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0}
+.kv div{background:var(--pan2);border-radius:8px;padding:7px 9px;min-width:0}
+.kv small{display:block;color:var(--mut);font-size:11.5px}
+.kv b{font-variant-numeric:tabular-nums}
+.chk{list-style:none;padding:0;margin:0 0 6px;font-size:13px}
+.chk li{display:flex;gap:7px;padding:3px 0}
+.chk i{font-style:normal;width:14px;flex:none;font-weight:700}
+.an h4{margin:12px 0 5px;font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+.an p,.an ol{font-size:13px;margin:0 0 8px}.an ol{padding-left:18px}.an li{margin-bottom:4px}
+.an .btn{padding:7px 11px;font-size:13px}
+.seg{display:inline-flex;background:var(--pan2);border-radius:7px;padding:2px}
+.seg button{padding:4px 10px;font-size:12.5px}
+.seg button[aria-pressed=true]{background:var(--ac);color:var(--acT)}
+.dlg.wide{width:min(820px,calc(100vw - 28px))}
+.kv.k3{grid-template-columns:repeat(3,1fr)}
+  .pdfr{display:grid;grid-template-columns:1.6fr 1fr 1fr auto;gap:8px;align-items:end;margin-top:10px}.pdfr .f{margin:0}
+table.bt{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+table.bt th{position:sticky;top:0;background:var(--pan);color:var(--mut);font-weight:600;text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}
+table.bt td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}
+table.bt th:nth-child(-n+3),table.bt td:nth-child(-n+3){text-align:left}
+table.bt tbody tr{cursor:pointer}table.cmp tbody tr{cursor:default}table.cmp th:nth-child(-n+3):not(:first-child),table.cmp td:nth-child(-n+3):not(:first-child){text-align:right}table.bt tbody tr:hover{background:var(--pan2)}
+@media(max-width:760px){.pdfr{grid-template-columns:1fr 1fr}.pdfr .f:first-child,.pdfr .btn{grid-column:1/-1}.kv.k3{grid-template-columns:1fr 1fr}.dlg.wide{width:100vw}}
 #toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);z-index:70;background:var(--tx);color:var(--bg);padding:9px 15px;border-radius:9px;font-size:13.5px;max-width:92vw;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:1}
 @media(max-width:760px){
@@ -137,6 +162,8 @@ code{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding
   <div id="tfs" role="group" aria-label="Timeframe"></div>
   <button id="indBtn" title="Moving averages"></button>
   <button id="alBtn" title="Alerts"></button>
+  <button id="anBtn" title="Liquidity sweep / SMC analysis"></button>
+  <button id="btBtn" title="Backtest the analysis"></button>
   <div class="sp"></div>
   <button id="sync" title="Google Drive sync"><i></i><span class="lb"></span></button>
   <button id="setBtn" title="Settings"></button>
@@ -441,7 +468,7 @@ const I = {
   vline: svg('<path d="M12 2v7M12 15v7"/><circle cx="12" cy="12" r="2"/>'), rect: svg('<rect x="4" y="6" width="16" height="12"/>'),
   channel: svg('<path d="M3 15L17 4M7 20L21 9"/>'), long: svg('<path d="M4 14h16M4 20h16M4 4h16" /><path d="M12 12V7M9.500 9.500L12 7l2.500 2.500"/>'), short: svg('<path d="M4 10h16M4 20h16M4 4h16"/><path d="M12 12v5M9.500 14.500L12 17l2.500-2.500"/>'),
   text: svg('<path d="M5 6V4h14v2M12 4v16M9 20h6"/>'), arrow: svg('<path d="M4 20L20 4M11 4h9v9"/>'), mag: svg('<path d="M6 4v8a6 6 0 0012 0V4h-4v8a2 2 0 01-4 0V4zM6 8h4M14 8h4"/>'),
-  eye: svg('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'), undo: svg('<path d="M8 5L4 9l4 4"/><path d="M4 9h10a6 6 0 010 12h-3"/>'),
+  bt: svg('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'), an: svg('<circle cx="10.500" cy="10.500" r="7"/><path d="M20.500 20.500l-5-5M7 12l2.500-2.500 2 2L14.500 8"/>'), eye: svg('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'), undo: svg('<path d="M8 5L4 9l4 4"/><path d="M4 9h10a6 6 0 010 12h-3"/>'),
   bell: svg('<path d="M6 10a6 6 0 0112 0c0 6 2.500 7 2.500 7h-17S6 16 6 10zM10 20.500a2.200 2.200 0 004 0"/>'), del: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
   gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.900 4.900l2.900 2.900M16.200 16.200l2.900 2.900M4.900 19.100l2.900-2.900M16.200 7.800l2.900-2.900"/>'),
   ind: svg('<path d="M3 17c4 0 5-10 9-10s4 6 9 6"/><path d="M3 21c5-1 8-6 18-5" opacity=".5"/>'), x: svg('<path d="M6 6l12 12M18 6L6 18"/>'), dn: svg('<path d="M6 9l6 6 6-6"/>'), plus: svg('<path d="M12 5v14M5 12h14"/>'),
@@ -680,7 +707,7 @@ function setMAs() {
   for (const [id, x] of maS) if (!want.some(m => m.id === id)) { chart.removeSeries(x.s); maS.delete(id); }
   for (const m of want) {
     let x = maS.get(m.id);
-    if (!x) maS.set(m.id, x = { s: chart.addSeries(LC.LineSeries, { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }) });
+    if (!x) { const s = chart.addSeries(LC.LineSeries, { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }); x = { s, m, vals: [] }; maS.set(m.id, x); }
     x.s.applyOptions({ color: m.col, lineWidth: m.w }); x.m = m; x.vals = maCalc(m);
     x.s.setData(B.map((b, i) => x.vals[i] == null ? { time: ct(b.t) } : { time: ct(b.t), value: x.vals[i] }));
   }
@@ -706,6 +733,7 @@ async function load() {
     const f = s.feeds[fi];
     if (f[0] === "hl" && S.tf === "1w") { days = await fetchBars(f, "1d", 8); if (my !== cur) return; }
     unChart = subscribe(f, S.tf, b => my === cur && chartTick(b));
+    if (tab === "an") analyze();
   } catch (e) {
     if (my !== cur) return;
     msg(`<div>Could not load ${esc(s.name)} prices (${esc(e.message)}).<br>Check your internet, or run the feed check in Settings.<br><button id="retry">Try again</button></div>`); $("#retry").onclick = load;
@@ -720,7 +748,7 @@ function chartTick(b) {
   }
   const L = B.at(-1); if (b.t < L.t) return;
   if (b.t === L.t) B[B.length - 1] = b;
-  else { if (b.t - L.t > TFMS[S.tf] * 1.5) refetchTail(); B.push(b); }
+  else { if (b.t - L.t > TFMS[S.tf] * 1.5) refetchTail(); B.push(b); if (tab === "an") queueAn(); }
   candle.update(cb(b)); volS.update(vb(b));
   for (const x of maS.values()) { const v = maLast(x.m, x.vals); x.vals[B.length - 1] = v; if (v != null) x.s.update({ time: ct(b.t), value: v }); }
   drawLegend();
@@ -746,13 +774,14 @@ chart.timeScale().subscribeVisibleLogicalRangeChange(async r => {
 });
 let hoverI = null;
 chart.subscribeCrosshairMove(p => { hoverI = p.logical != null && p.point ? Math.round(p.logical) : null; drawLegend(); });
-function drawLegend() {
+function drawLegend() { try { drawLegend0(); } catch (e) { console.warn("legend", e); } }
+function drawLegend0() {
   const s = sym(); if (!s) return; const i = hoverI != null && B[hoverI] ? hoverI : B.length - 1, b = B[i], d = dec();
   let h = `<div><b>${esc(s.name)}</b> <span class="m">${S.tf} · ${FEEDN[s.feeds[chartFi]?.[0]] || ""}</span></div>`;
   if (b) {
     const p = i ? B[i - 1].c : b.o, c = b.c - p, k = b.c >= b.o ? "up" : "dn";
     h += `<div class="ohlc ${k}">${["o", "h", "l", "c"].map(x => `<span><span class="m" style="margin:0">${x.toUpperCase()}</span> ${fmtP(b[x], d)}</span>`).join("")}<span>${c >= 0 ? "+" : ""}${(c / p * 100).toFixed(2)}%</span></div><div id="mas">`;
-    for (const x of maS.values()) h += `<span style="color:${esc(x.m.col)}">${x.m.k.toUpperCase()} ${x.m.n} ${x.vals[i] == null ? "–" : fmtP(x.vals[i], d)}</span>`;
+    for (const x of maS.values()) if (x.m && x.vals) h += `<span style="color:${esc(x.m.col)}">${x.m.k.toUpperCase()} ${x.m.n} ${x.vals[i] == null ? "–" : fmtP(x.vals[i], d)}</span>`;
     h += "</div>";
   }
   $("#legend").innerHTML = h;
@@ -830,6 +859,7 @@ function paint(c, W, H) {
     if (al.has(d.id)) { const p = q.H[0] || q.P[0]; c.fillStyle = css("--ac"); c.beginPath(); c.arc(Math.max(12, Math.min(W - 12, p.x)), p.y - 13, 4, 0, 7); c.fill(); }
     if (on || d.id === over) for (const p of q.H) { c.fillStyle = css("--bg"); c.strokeStyle = isPos(d) ? css("--ac") : d.col; c.lineWidth = 1.5; c.beginPath(); c.arc(p.x, p.y, on ? 5 : 3.5, 0, 7); c.fill(); c.stroke(); }
   }
+  paintAn(c, g, W); paintBT(c, g, W);
   // price alerts that are not tied to a drawing
   for (const a of live("alert")) if (a.sym === S.id && a.on && !a.draw) {
     const y = Y(a.price); if (y == null) continue; c.strokeStyle = c.fillStyle = css("--ac"); c.lineWidth = 1; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); c.setLineDash([]);
@@ -1016,8 +1046,8 @@ function geomOf(d, part) {
 const armNow = a => { a.on = true; a.armed = Date.now(); a.armP = Q[a.sym]?.last ?? null; return a; };
 function moveAlerts(d) { let n = 0; for (const a of live("alert")) if (a.draw === d.id) { const g = geomOf(d, a.part); if (!g || JSON.stringify(g) === JSON.stringify(a.g)) continue; a.g = g; if (a.on) armNow(a); put("alert", a); n++; } if (n) drawAlerts(); }
 const CONDS = { line: [["cross", "Crossing (either way)"], ["up", "Crossing up"], ["down", "Crossing down"]], band: [["enter", "Price enters the zone"], ["exit", "Price leaves the zone"]] };
-function alertDlg({ draw, price, edit }) {
-  const a = edit || {}, d = draw || (a.draw && D.draw[a.draw]), s = D.sym[a.sym || S.id], n = Q[s.id]?.dec ?? a.dec ?? 2, band = d && ["rect", "channel"].includes(d.type), pos = d && isPos(d);
+function alertDlg({ draw, price, edit, note }) {
+  const a = edit || (note ? { note } : {}), d = draw || (a.draw && D.draw[a.draw]), s = D.sym[a.sym || S.id], n = Q[s.id]?.dec ?? a.dec ?? 2, band = d && ["rect", "channel"].includes(d.type), pos = d && isPos(d);
   dlg((edit ? "Edit alert" : "New alert") + " · " + s.name,
     (d ? `<p class="sm" style="margin:0 0 12px">On your ${NAMES[d.type].toLowerCase()}. If you move the drawing, the alert moves with it.${["trend", "ray", "channel"].includes(d.type) ? " The line keeps going to the right for the alert, even if it is not extended on the chart." : ""}</p>` : `<label class="f"><span>Price (now ${Q[s.id]?.last != null ? fmtP(Q[s.id].last, n) : "–"})</span><input id="aP" type="number" inputmode="decimal" step="any" value="${edit ? a.price : price ?? Q[s.id]?.last ?? ""}"></label>`) +
     (pos ? `<label class="f"><span>Level</span><select id="aL">${["entry", "stop", "target"].map(x => `<option value="${x}" ${a.part === x ? "selected" : ""}>${x[0].toUpperCase() + x.slice(1)}</option>`).join("")}</select></label>` : "") +
@@ -1114,14 +1144,683 @@ function wText() {
 }
 function drawWState() { const e = $("#wState"); if (e) e.textContent = wText(); }
 
+/* ---------- analysis: liquidity sweep + SMC ---------- */
+/* Works on the "short" side only; longs run the same code on a mirrored (negated) chart. */
+const HTF = { "1m": "15m", "5m": "1h", "15m": "4h", "1h": "4h", "4h": "1d", "1d": "1w", "1w": null };
+let AN = null, anBusy = false, anShow = true, anT = 0;
+const anCache = {};
+const anR = () => +(ls.get("sc.R") || 3);
+function atrOf(b, n = 14) { let s = 0, k = 0; for (let i = Math.max(1, b.length - n); i < b.length; i++) { s += Math.max(b[i].h, b[i - 1].c) - Math.min(b[i].l, b[i - 1].c); k++; } return k ? s / k : 0; }
+function swingsOf(b, k = 2) {
+  const H = [], L = [];
+  for (let i = k; i < b.length - k; i++) {
+    let h = true, l = true;
+    for (let j = 1; j <= k; j++) { if (!(b[i].h > b[i - j].h && b[i].h >= b[i + j].h)) h = false; if (!(b[i].l < b[i - j].l && b[i].l <= b[i + j].l)) l = false; }
+    if (h) H.push({ i, p: b[i].h }); if (l) L.push({ i, p: b[i].l });
+  }
+  return { H, L };
+}
+function emaArr(b, n) { const o = []; let e = 0; b.forEach((x, i) => { e = i ? x.c * 2 / (n + 1) + e * (1 - 2 / (n + 1)) : x.c; o.push(e); }); return o; }
+const mir = x => ({ t: x.t, o: -x.o, h: -x.l, l: -x.h, c: -x.c, v: x.v });
+const dirM = () => ls.get("sc.dirm") || "ema";
+function emaDir(b) {
+  if (!b || b.length < 40) return { d: 0, why: "not enough candles" };
+  const e8 = emaArr(b, 8).at(-1), e33 = emaArr(b, 33).at(-1), d = e8 > e33 ? 1 : e8 < e33 ? -1 : 0, p = x => fmtP(x, dec());
+  return { d, why: `EMA 8 ${p(e8)} ${d > 0 ? "above" : d < 0 ? "below" : "on"} EMA 33 ${p(e33)}`, e8, e33 };
+}
+/* Direction of the higher timeframe: by EMA 8/33 (like your rules) or by swing structure. */
+const htfDirOf = (b, m = dirM()) => m === "ema" ? emaDir(b) : biasOf(b);
+const DIR_SEG = H => H ? `<div style="display:flex;align-items:center;gap:8px;margin:4px 0 10px" class="sm">${H} direction by <span class="seg" id="dmSeg"><button data-m="ema" aria-pressed="${dirM() === "ema"}">EMA 8/33</button><button data-m="structure" aria-pressed="${dirM() !== "ema"}">Structure</button></span></div>` : "";
+function wireDir() { const g = $("#dmSeg"); if (g) g.onclick = e => { const b = e.target.closest("[data-m]"); if (!b) return; ls.set("sc.dirm", b.dataset.m); analyze(true); }; }
+function biasOf(b) {
+  if (!b || b.length < 40) return { d: 0, why: "not enough candles" };
+  const { H, L } = swingsOf(b, 2), e8 = emaArr(b, 8), e33 = emaArr(b, 33), n = b.length - 1, h = H.slice(-2), l = L.slice(-2);
+  let d = 0, why = "";
+  if (h.length === 2 && l.length === 2) {
+    if (h[1].p > h[0].p && l[1].p > l[0].p) { d = 1; why = "higher highs and higher lows"; }
+    else if (h[1].p < h[0].p && l[1].p < l[0].p) { d = -1; why = "lower highs and lower lows"; }
+  }
+  if (H.length && b[n].c > H.at(-1).p) { d = 1; why = "closed above its last swing high"; }
+  else if (L.length && b[n].c < L.at(-1).p) { d = -1; why = "closed below its last swing low"; }
+  if (!d) { d = e8[n] > e33[n] ? 1 : -1; why = "mixed structure, EMA 8 " + (d > 0 ? "above" : "below") + " EMA 33"; }
+  return { d, why };
+}
+/* Buy-side liquidity still resting above price just before bar i: swing highs, equal highs, previous day high, Asian session high */
+function poolsAt(b, sw, i, tf, atr) {
+  const out = [], ok = (p, from) => { for (let j = from + 1; j < i; j++) if (b[j].h > p) return false; return true; };
+  const hs = sw.H.filter(s => s.i + 2 < i && s.i > i - 150 && ok(s.p, s.i));
+  for (const s of hs) out.push({ p: s.p, t: b[s.i].t, w: 1, why: "sw" });
+  for (let a = 0; a < hs.length; a++) for (let c = a + 1; c < hs.length; c++) if (Math.abs(hs[a].p - hs[c].p) <= atr * .1) out.push({ p: Math.max(hs[a].p, hs[c].p), t: b[Math.min(hs[a].i, hs[c].i)].t, w: 3, why: "eq" });
+  if (TFMS[tf] <= 36e5) {
+    const ti = i < b.length ? b[i].t : b[b.length - 1].t + 1, D0 = Math.floor(ti / 864e5);
+    let ph = -Infinity, pe = -1, ah = -Infinity, ae = -1, full = false;
+    for (let j = i - 1; j >= 0; j--) {
+      const d = Math.floor(b[j].t / 864e5);
+      if (d < D0 - 1) { full = true; break; }
+      if (d === D0 - 1) { if (b[j].h > ph) ph = b[j].h; if (pe < 0) pe = j; }
+      else if (b[j].t % 864e5 < 288e5) { if (b[j].h > ah) ah = b[j].h; if (ae < 0) ae = j; }
+    }
+    if (full && pe >= 0 && ok(ph, pe)) out.push({ p: ph, t: (D0 - 1) * 864e5, w: 3, why: "pd" });
+    if (ae >= 0 && ti % 864e5 >= 288e5 && ok(ah, ae)) out.push({ p: ah, t: D0 * 864e5, w: 2, why: "as" });
+  }
+  return out;
+}
+function buildShort(b, sw, i, P, atr, R) {
+  const n = b.length, o = { i, t: b[i].t, pool: P, sweepHigh: Math.max(b[i].h, b[P.back].h) };
+  const prot = [...sw.L].reverse().find(s => s.i < i); if (!prot) return null;
+  o.chochP = prot.p; o.chochFrom = b[prot.i].t;
+  let ext = o.sweepHigh, c = -1;
+  for (let j = P.back; j < n; j++) {
+    if (b[j].c > o.sweepHigh) { o.stage = "failed"; return o; }
+    ext = Math.max(ext, b[j].h);
+    if (b[j].c < o.chochP) { c = j; break; }
+  }
+  o.ext = ext;
+  if (c < 0) { o.stage = n - 1 - i > 30 ? "stale" : "forming"; return o; }
+  o.c = c; o.cT = b[c].t;
+  let z = null;
+  for (let j = Math.min(c + 1, n - 2); j > i && j >= 1; j--) if (b[j - 1].l > b[j + 1].h && b[j - 1].l - b[j + 1].h > atr * .05) { z = { top: b[j - 1].l, bot: b[j + 1].h, t: b[j - 1].t, born: j + 1, kind: "FVG" }; break; }
+  if (!z) for (let j = c; j >= Math.max(0, i - 3); j--) if (b[j].c > b[j].o) { z = { top: b[j].h, bot: b[j].l, t: b[j].t, born: c, kind: "order block" }; break; }
+  if (!z) z = { top: b[i].h, bot: Math.min(b[i].o, b[i].c), t: b[i].t, born: c, kind: "sweep candle" };
+  o.zone = z;
+  const e = (z.top + z.bot) / 2, sl = ext + atr * .1, risk = sl - e; if (risk <= 0) return null;
+  Object.assign(o, { entry: e, sl, risk, tp: e - R * risk, R });
+  const lo = Math.min(...b.slice(Math.max(0, i - 60), i + 1).map(x => x.l)); o.prem = e > (ext + lo) / 2;
+  const tg = sw.L.filter(s => s.p < e - risk && b.slice(s.i + 1).every(x => x.l >= s.p)).sort((a, q) => q.p - a.p)[0];
+  if (tg) o.liq = { p: tg.p, t: b[tg.i].t, rr: (e - tg.p) / risk };
+  let fill = -1, stop = -1, tgt = -1, broke = -1;
+  for (let k = z.born + 1; k < n; k++) {
+    if (fill < 0 && b[k].h >= e) { fill = k; o.fillT = b[k].t; }
+    if (b[k].h >= sl) { stop = k; break; }
+    if (b[k].l <= o.tp) { tgt = k; break; }
+    if (b[k].c > z.top) { broke = k; break; }
+  }
+  o.age = n - 1 - c;
+  o.stage = stop >= 0 ? "stopped" : tgt >= 0 ? (fill >= 0 ? "won" : "missed") : broke >= 0 ? "broken" : fill >= 0 ? "active" : o.age > 16 ? "stale" : "pending";
+  return o;
+}
+function setups(b, live, tf, atr, R) {
+  const n = b.length, sw = swingsOf(b, 2), e8 = emaArr(b, 8), e33 = emaArr(b, 33), out = [];
+  for (let i = n - 1; i >= Math.max(10, n - 45) && out.length < 3; i--) {
+    let P = null;
+    for (const q of poolsAt(b, sw, i, tf, atr)) {
+      if (b[i].h <= q.p) continue;
+      const back = b[i].c < q.p ? i : i + 1 < n && b[i + 1].c < q.p ? i + 1 : -1; if (back < 0) continue;
+      if (!P || q.w > P.w || (q.w === P.w && q.p > P.p)) P = { ...q, back };
+    }
+    if (!P) continue;
+    const o = buildShort(b, sw, i, P, atr, R); if (!o) continue;
+    o.ema = e8[n - 1] < e33[n - 1];
+    if (live && o.stage === "pending") { if (live.h >= o.sl) o.stage = "stopped"; else if (live.h >= o.entry) { o.stage = "active"; o.fillT = live.t; } else if (live.l <= o.tp) o.stage = "missed"; }
+    if (live && o.stage === "forming" && live.c < o.chochP) o.breaking = true;
+    out.push(o);
+  }
+  return out;
+}
+function flip(o) {
+  o.pool = { ...o.pool, p: -o.pool.p };
+  for (const k of ["sweepHigh", "ext", "chochP", "entry", "sl", "tp"]) if (o[k] != null) o[k] = -o[k];
+  if (o.zone) o.zone = { ...o.zone, top: -o.zone.bot, bot: -o.zone.top };
+  if (o.liq) o.liq = { ...o.liq, p: -o.liq.p };
+  return o;
+}
+const RANK = { pending: 6, active: 5, forming: 4, stale: 2 };
+function scan(b, live, tf, R, noWatch) {
+  const atr = atrOf(b), price = (live || b.at(-1)).c;
+  const all = [...setups(b, live, tf, atr, R).map(o => ({ ...o, dir: -1 })), ...setups(b.map(mir), live && mir(live), tf, atr, R).map(o => ({ ...flip(o), dir: 1 }))];
+  const best = all.sort((a, q) => (RANK[q.stage] || 1) - (RANK[a.stage] || 1) || q.t - a.t)[0];
+  if (noWatch) return { atr, price, setup: best && (RANK[best.stage] || 0) >= 4 ? best : null };
+  const sw = swingsOf(b, 2), mb = b.map(mir);
+  const bsl = poolsAt(b, sw, b.length, tf, atr).filter(q => q.p > price).sort((a, q) => a.p - q.p || q.w - a.w)[0];
+  let ssl = poolsAt(mb, swingsOf(mb, 2), mb.length, tf, atr).filter(q => -q.p < price).sort((a, q) => a.p - q.p || q.w - a.w)[0];
+  if (ssl) ssl = { ...ssl, p: -ssl.p };
+  return { atr, price, setup: best && (RANK[best.stage] || 0) >= 4 ? best : null, last: best, watch: { bsl, ssl } };
+}
+async function analyze(quiet) {
+  const s = sym(), tf = S.tf, my = cur; if (!s) return;
+  if (B.length < 120) { AN = { sym: S.id, tf, err: "Not enough candles on this chart yet." }; drawAn(); return; }
+  anBusy = true; if (!quiet) drawAn();
+  const H = HTF[tf]; let htf = null;
+  if (H) {
+    const f = s.feeds[chartFi], k = f.join(":") + "|" + H;
+    try {
+      if (!anCache[k] || Date.now() - anCache[k].at > 6e4) anCache[k] = { at: Date.now(), b: await fetchBars(f, H, 300) };
+      const all = anCache[k].b, m = dirM(); // EMA reading includes the running candle, as on your 4h chart; structure uses closed candles
+      htf = { tf: H, m, ...htfDirOf(m === "ema" ? all : all.filter(x => x.t + TFMS[H] <= Date.now()), m) };
+    } catch (e) { htf = { tf: H, d: 0, why: "could not load " + H + " candles" }; }
+  }
+  anBusy = false; if (my !== cur || tf !== S.tf) return;
+  const closed = B.at(-1).t + TFMS[tf] <= Date.now() ? B.length : B.length - 1, live = closed < B.length ? B.at(-1) : null;
+  const win = B.slice(Math.max(0, closed - 600), closed);
+  AN = { sym: S.id, tf, at: Date.now(), dec: dec(), htf, ...scan(win, live, tf, anR()), rs: rulesScan(win, live, htf ? htf.d : null, anR()) };
+  drawAn(); redraw();
+}
+function queueAn() { clearTimeout(anT); anT = setTimeout(() => tab === "an" && analyze(true), 1500); }
+const POOLN = { sw: ["swing high", "swing low"], eq: ["equal highs", "equal lows"], pd: ["previous day high", "previous day low"], as: ["Asian session high", "Asian session low"] };
+const poolName = (q, side) => POOLN[q.why][side > 0 ? 0 : 1];
+function tl(t, tf) { const o = TFMS[tf] >= 864e5 ? { month: "short", day: "numeric" } : { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }; if (D.set.tz === "utc") o.timeZone = "UTC"; return new Date(t).toLocaleString("en-GB", o); }
+function drawAn() {
+  if (tab !== "an") return;
+  const P = $("#pane"), a = AN, tf = S.tf;
+  if (!a || a.sym !== S.id || a.tf !== tf) { P.innerHTML = `<p class="sm" style="padding:8px">${anBusy ? "Analysing…" : "Press Analyse to scan this chart."}</p><button class="btn p w" id="anGo">Analyse ${esc(sym()?.name || "")} ${tf}</button>`; $("#anGo").onclick = () => analyze(); if (!anBusy && !a) analyze(); else if (!anBusy) analyze(); return; }
+  if (a.err) { P.innerHTML = `<p class="sm" style="padding:8px">${esc(a.err)}</p>`; return; }
+  if (stratR()) { drawRules(P, a); return; }
+  const n = a.dec, f = p => fmtP(p, n), st = a.setup, R = anR();
+  const chk = (ok, t) => `<li><i style="color:${ok === null ? "var(--mut)" : ok ? "var(--up)" : "var(--dn)"}">${ok === null ? "–" : ok ? "✓" : "✗"}</i><span>${t}</span></li>`;
+  const tools = `<div class="bts" style="margin:12px 0 4px"><button class="btn" id="anShow" aria-pressed="${anShow}">${anShow ? "Hide from chart" : "Show on chart"}</button>${st && st.entry != null ? `<button class="btn" id="anPos">Draw position</button><button class="btn" id="anAl">Alert at entry</button>` : ""}<button class="btn" id="anRe">Refresh</button></div>
+    <div style="display:flex;align-items:center;gap:8px;margin:10px 0" class="sm">Target <span class="seg">${[2, 3].map(r => `<button data-r="${r}" aria-pressed="${r === R}">${r}R</button>`).join("")}</span></div>`;
+  const htfTxt = a.htf ? `${a.htf.tf} direction: <b>${a.htf.d > 0 ? "bullish" : a.htf.d < 0 ? "bearish" : "unclear"}</b> (${esc(a.htf.why)})` : "No higher timeframe above 1w";
+  let h1 = "";
+  if (st) {
+    const d = st.dir, L = d > 0, word = L ? "LONG" : "SHORT", col = L ? "var(--up)" : "var(--dn)", side = L ? -1 : 1;
+    const htfOk = a.htf ? (a.htf.d ? a.htf.d === d : null) : null, emaOk = st.ema, fails = [];
+    if (htfOk === false) fails.push(`it is against the ${a.htf.tf} bias`); if (emaOk === false) fails.push(`${tf} EMA 8 is ${L ? "below" : "above"} EMA 33`);
+    const swept = `${poolName(st.pool, side)} at ${f(st.pool.p)}`;
+    let head, sub;
+    if (st.stage === "pending") { head = fails.length ? "Valid pattern, but it breaks your rules" : `Ready: ${L ? "buy" : "sell"} limit at ${f(st.entry)}`; sub = fails.length ? "Skip it: " + fails.join("; ") + "." : `Waiting for price to come back into the ${st.zone.kind}.`; }
+    else if (st.stage === "active") { head = "Already triggered"; sub = `Price reached the entry ${tl(st.fillT, tf)}. If you are not in, don't chase it; wait for the next setup.`; }
+    else { head = "Setup forming"; sub = `Liquidity was taken. Wait for a ${tf} candle to close ${L ? "above" : "below"} ${f(st.chochP)} to confirm.${st.breaking ? " The current candle is there now, but it has not closed yet." : ""}`; }
+    h1 = `<div class="anv" style="border-color:${col}"><span class="dir" style="background:${col}">${word}</span> <span class="sm">${esc(sym().name)} · ${tf}</span><h3>${head}</h3><div class="sm">${sub}</div></div>`;
+    if (st.entry != null) {
+      const rp = st.risk / st.entry * 100;
+      h1 += `<div class="kv"><div><small>Entry (${L ? "buy" : "sell"} limit)</small><b>${f(st.entry)}</b></div><div><small>Stop loss</small><b class="dn">${f(st.sl)}</b></div><div><small>Take profit (${st.R}R)</small><b class="up">${f(st.tp)}</b></div><div><small>Risk : reward</small><b>1 : ${st.R}</b></div><div><small>Risk per unit</small><b>${f(st.risk)} (${rp.toFixed(2)}%)</b></div><div><small>Next liquidity</small><b>${st.liq ? f(st.liq.p) + " (1:" + st.liq.rr.toFixed(1) + ")" : "none found"}</b></div></div>`;
+    } else h1 += `<div class="kv"><div><small>Swept</small><b>${f(st.pool.p)}</b></div><div><small>Sweep ${L ? "low" : "high"}</small><b>${f(st.ext)}</b></div><div><small>Confirm ${L ? "above" : "below"}</small><b>${f(st.chochP)}</b></div><div><small>Price now</small><b>${f(a.price)}</b></div></div>`;
+    h1 += `<h4>Checklist</h4><ul class="chk">${chk(true, `Took ${L ? "sell" : "buy"}-side liquidity: ${swept}`)}${chk(st.c != null ? true : false, st.c != null ? `CHoCH: closed ${L ? "above" : "below"} ${f(st.chochP)}` : `CHoCH not yet (needs a close ${L ? "above" : "below"} ${f(st.chochP)})`)}${st.zone ? chk(st.zone.kind === "FVG" ? true : null, `Entry zone: ${st.zone.kind} ${f(st.zone.bot)} – ${f(st.zone.top)}`) : ""}${chk(htfOk, htfTxt)}${chk(emaOk, `${tf} EMA 8 ${L ? "above" : "below"} EMA 33 (your trend rule)`)}${st.entry != null ? chk(st.prem, L ? "Entry is in the discount half of the range" : "Entry is in the premium half of the range") : ""}${st.liq ? chk(st.liq.rr >= st.R, `Next liquidity is ${st.liq.rr >= st.R ? "beyond" : "before"} the ${st.R}R target`) : ""}</ul>`;
+    h1 += `<h4>Why</h4><p>${esc(sym().name)} swept ${L ? "sell" : "buy"}-side liquidity (${swept}) at ${tl(st.t, tf)}: price ${L ? "wicked down" : "wicked up"} to ${f(st.ext ?? st.sweepHigh)} and closed back ${L ? "above" : "below"}. ${st.c != null ? `Then it closed ${L ? "above the swing high" : "below the swing low"} at ${f(st.chochP)} (${tl(st.cT, tf)}), a change of character. The move left ${st.zone.kind === "FVG" ? "a fair value gap" : "an " + st.zone.kind} at ${f(st.zone.bot)} – ${f(st.zone.top)}; the entry is its middle.` : ""}</p>`;
+    if (st.entry != null) {
+      const cancel = st.cT + (17 + 1) * TFMS[tf];
+      h1 += `<h4>Entry criteria</h4><ol><li>${L ? "Buy" : "Sell"} limit at <b>${f(st.entry)}</b>, the middle of the ${st.zone.kind}.</li><li>Take it only while ${tf} EMA 8 is ${L ? "above" : "below"} EMA 33${a.htf ? `, with the ${a.htf.tf} bias ${L ? "bullish" : "bearish"}` : ""}.</li><li>Cancel the order if a ${tf} candle closes ${L ? "below " + f(st.zone.bot) : "above " + f(st.zone.top)}, if price reaches ${f(st.tp)} first, or if it is not filled by ${tl(cancel, tf)}.</li></ol>
+      <h4>Exit criteria</h4><ol><li>Stop loss <b>${f(st.sl)}</b>, just ${L ? "below the sweep low" : "above the sweep high"} of ${f(st.ext)}.</li><li>Take profit <b>${f(st.tp)}</b>, ${st.R}R from entry.</li><li>${st.liq ? `Next ${L ? "buy" : "sell"}-side liquidity is at ${f(st.liq.p)} (1:${st.liq.rr.toFixed(1)}). ${st.liq.rr < st.R ? "It sits before your target, so price may stall there." : "It lies beyond your target."}` : "No clear liquidity left before the target."}</li><li>Set both SL and TP when you place the order and leave them.</li></ol>`;
+    }
+  } else {
+    const l = a.last, why = l ? { won: "already hit its target", missed: "ran to its target without coming back to the entry", stopped: "hit its stop", broken: "closed through its entry zone", failed: "turned into a breakout instead of a sweep", stale: "is too old" }[l.stage] : "";
+    h1 = `<div class="anv"><span class="dir" style="background:#58657a">NO TRADE</span> <span class="sm">${esc(sym().name)} · ${tf}</span><h3>Nothing to take right now</h3><div class="sm">${l ? `The last setup (${l.dir > 0 ? "long" : "short"} after the sweep at ${tl(l.t, tf)}) ${why}.` : `No liquidity sweep in the last 45 ${tf} candles.`}</div></div>
+      <ul class="chk">${chk(a.htf ? a.htf.d !== 0 || null : null, htfTxt)}</ul><h4>Liquidity to watch</h4>
+      <div class="kv"><div><small>Buy-side above</small><b>${a.watch.bsl ? f(a.watch.bsl.p) : "–"}</b><small>${a.watch.bsl ? poolName(a.watch.bsl, 1) : ""}</small></div><div><small>Sell-side below</small><b>${a.watch.ssl ? f(a.watch.ssl.p) : "–"}</b><small>${a.watch.ssl ? poolName(a.watch.ssl, -1) : ""}</small></div></div>
+      <p>A sweep of the buy-side level followed by a close back below can set up a short; a sweep of the sell-side level can set up a long${a.htf && a.htf.d ? `. The ${a.htf.tf} bias favours the ${a.htf.d > 0 ? "long" : "short"} side` : ""}.</p>
+      <div class="bts">${a.watch.bsl ? `<button class="btn" data-wa="${a.watch.bsl.p}">Alert at ${f(a.watch.bsl.p)}</button>` : ""}${a.watch.ssl ? `<button class="btn" data-wa="${a.watch.ssl.p}">Alert at ${f(a.watch.ssl.p)}</button>` : ""}</div>`;
+  }
+  P.innerHTML = `<div class="an">${STRAT_SEG()}${h1}${DIR_SEG(a.htf?.tf)}${tools}<p class="sm">Scanned ${tl(a.at, "1m")} on ${FEEDN[sym().feeds[chartFi]?.[0]] || ""} prices. A rule-based scan, not financial advice. Exness prices can differ a little, so check the levels in MT5 before you place the order.</p></div>`;
+  wireSeg(drawAn); wireDir();
+  $("#anShow").onclick = () => { anShow = !anShow; drawAn(); redraw(); if (anShow && innerWidth < 760) { tab = null; drawSide(); } };
+  $("#anRe").onclick = () => analyze();
+  P.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { ls.set("sc.R", b.dataset.r); analyze(true); });
+  P.querySelectorAll("[data-wa]").forEach(b => b.onclick = () => alertDlg({ price: +b.dataset.wa, note: "Liquidity level: watch for a sweep" }));
+  if ($("#anAl")) $("#anAl").onclick = () => alertDlg({ price: +st.entry.toFixed(n), note: `${st.dir > 0 ? "Long" : "Short"} entry. SL ${f(st.sl)}, TP ${f(st.tp)}` });
+  if ($("#anPos")) $("#anPos").onclick = () => {
+    const i = B.length - 1, r = p => +p.toFixed(n), d = { id: uid(), sym: S.id, type: st.dir > 0 ? "long" : "short", ...styleOf("long"), pts: [{ t: B[i].t, p: r(st.entry) }, { t: timeAt(i + 24), p: r(st.tp) }, { t: B[i].t, p: r(st.sl) }] };
+    commit(d, null); select(d.id); toast("Position drawn on the chart"); if (innerWidth < 760) { tab = null; drawSide(); }
+  };
+}
+
+/* ---------- my setup rules (from the trading journal): EMA 33 pullback ---------- */
+const stratR = () => (ls.get("sc.strat") || "rules") === "rules";
+const STRAT_SEG = (id = "stSeg") => `<div class="seg" id="${id}" style="display:flex;margin-bottom:10px"><button data-s="rules" aria-pressed="${stratR()}" style="flex:1">My setup rules</button><button data-s="sweep" aria-pressed="${!stratR()}" style="flex:1">Liquidity sweep</button></div>`;
+function wireSeg(then, id = "stSeg") { const g = $("#" + id); if (g) g.onclick = e => { const b = e.target.closest("[data-s]"); if (!b) return; ls.set("sc.strat", b.dataset.s); then(); redraw(); }; }
+/* Long side; shorts run on the mirrored chart. hd = higher timeframe direction (1, -1, 0) or null when there is none. */
+const PB = { cross: 8, away: 1, touch: .1, brk: .3, fresh: 4, far: 1.5, body: .25 }; // limits in candles or in ATR (average candle range)
+function evalLong(b, hd, R) {
+  const n = b.length, i = n - 1, e8 = emaArr(b, 8), e33 = emaArr(b, 33), atr = atrOf(b) || 1e-9, x = b[i], gap = e8[i] - e33[i];
+  const no = [[], [], [], [], []], ok = (r, c, why) => { if (!c) no[r].push(why); return c; };
+  // S1: trend
+  ok(0, gap > 0, "the EMAs point the other way"); ok(0, e33[i] > e33[i - 8], "EMA 33 is flat or turning");
+  // S2: clear of the last cross
+  let since = 0; while (since < 200 && i - since >= 0 && e8[i - since] > e33[i - since]) since++;
+  ok(1, since > PB.cross, since ? `crossed only ${since} candles ago` : "not crossed yet"); ok(1, gap >= .15 * atr, "the EMAs are too close");
+  // S5: price first moves away from EMA 33 in the trend, then comes back to it and holds
+  let away = -1; for (let k = i - 1; k > Math.max(0, i - 60); k--) if (b[k].c >= e33[k] + PB.away * atr) { away = k; break; }
+  let touch = -1; if (away >= 0) for (let k = away + 1; k <= i; k++) if (b[k].l <= e33[k] + PB.touch * atr) { touch = k; break; }
+  let thru = 0, deep = false; if (touch >= 0) for (let k = touch; k <= i; k++) if (b[k].c < e33[k]) { thru++; if (e33[k] - b[k].c > PB.brk * atr) deep = true; }
+  if (ok(4, away >= 0 && away > i - since, "price has not moved away from EMA 33 since the cross") && ok(4, touch >= 0, "price has not come back to EMA 33")) {
+    ok(4, i - touch <= PB.fresh, `price has been sitting at EMA 33 for ${i - touch} candles`); ok(4, thru < 2 && !deep, "a candle closed through EMA 33, so it did not hold");
+  }
+  // S3: a real rejection candle, close to EMA 33
+  const conf = k => { const q = b[k], rg = q.h - q.l, up = q.c > q.o && q.c > e33[k] && q.c > b[k - 1].c; return { up, real: up && (q.c - q.o >= PB.body * atr || (rg >= .5 * atr && Math.min(q.o, q.c) - q.l >= .5 * rg && q.h - q.c <= .25 * rg)) }; };
+  const cf = conf(i), dist = (x.c - e33[i]) / atr; ok(2, cf.up, "no confirming close yet");
+  if (cf.up) { ok(2, cf.real, "the candle is too small to be a rejection"); ok(2, dist <= PB.far, `the close is already ${dist.toFixed(1)} average candles away from EMA 33`); }
+  if (touch >= 0) for (let k = touch; k < i; k++) if (conf(k).real) { ok(2, false, "this pullback already gave its signal"); break; }
+  const out = { t: x.t, e33: e33[i], e8: e8[i], gap, atr, since, dist, no, rules: [!no[0].length, !no[1].length, !no[2].length, hd == null ? null : hd === 1, !no[4].length] };
+  out.ok = out.rules.every(r => r !== false);
+  if (touch >= 0) {
+    let lo = Infinity; for (let k = Math.max(0, touch - 1); k <= i; k++) lo = Math.min(lo, b[k].l);
+    out.entry = x.c; out.sl = lo - .1 * atr; out.risk = out.entry - out.sl; out.tp = out.entry + R * out.risk; out.R = R; out.touchT = b[touch].t; out.awayT = b[away].t;
+    if (!(out.risk > 0)) out.ok = false;
+  } else out.ok = false;
+  return out;
+}
+function flipR(o) { for (const k of ["e33", "e8", "entry", "sl", "tp"]) if (o[k] != null) o[k] = -o[k]; o.gap = -o.gap; return o; }
+function rulesAt(b, hd, R) {
+  const L = { ...evalLong(b, hd, R), dir: 1 }, S = { ...flipR(evalLong(b.map(mir), hd == null ? null : -hd, R)), dir: -1 };
+  return L.ok ? L : S.ok ? S : L.rules[0] ? L : S; // when nothing qualifies, show the side the EMAs point to
+}
+function rulesScan(b, live, hd, R) {
+  const now = rulesAt(b, hd, R), res = { now, sig: now.ok ? now : null };
+  if (res.sig && live) {
+    const s = res.sig, d = s.dir, moved = (live.c - s.entry) * d / s.risk;
+    if ((live.c - s.sl) * d <= 0) s.state = "stopped"; else if (moved > .5) s.state = "away"; else s.state = "ready";
+    s.live = live.c;
+  } else if (res.sig) res.sig.state = "ready";
+  if (!res.sig) for (let k = b.length - 2; k >= Math.max(60, b.length - 12); k--) { // last signal, if any
+    const r = rulesAt(b.slice(0, k + 1), hd, R); if (!r.ok) continue;
+    const after = b.slice(k + 1).concat(live ? [live] : []); let out = "running";
+    for (const x of after) { if ((r.dir > 0 ? x.l <= r.sl : x.h >= r.sl)) { out = "stopped"; break; } if ((r.dir > 0 ? x.h >= r.tp : x.l <= r.tp)) { out = "target"; break; } }
+    res.last = { ...r, ago: b.length - 1 - k, out }; break;
+  }
+  return res;
+}
+function drawRules(P, a) {
+  const tf = S.tf, n = a.dec, f = p => fmtP(p, n), r = a.rs, H = a.htf?.tf, x = r.sig || r.now, L = x.dir > 0;
+  const why = i => x.rules[i] === false && x.no[i].length ? `: <b>${esc(x.no[i][0])}</b>` : "";
+  const txt = [
+    `S1 · ${tf} EMA 8 ${L ? "above" : "below"} EMA 33, both going ${L ? "up" : "down"}${why(0)}`,
+    `S2 · No cross: EMAs apart for more than ${PB.cross} candles (gap ${f(Math.abs(x.gap))})${why(1)}`,
+    `S3 · Clear ${L ? "bullish" : "bearish"} ${tf} rejection candle closed near EMA 33${why(2)}`,
+    H ? `S4 · In line with the ${H} direction: <b>${a.htf.d > 0 ? "bullish" : a.htf.d < 0 ? "bearish" : "unclear"}</b> (${esc(a.htf.why)})` : `S4 · No timeframe above ${tf}, skipped`,
+    `S5 · Price moved away, then pulled back to EMA 33 (${f(x.e33)}) and it held${why(4)}`];
+  const met = x.rules.filter(v => v !== false).length;
+  const chk = (ok, t) => `<li><i style="color:${ok === null ? "var(--mut)" : ok ? "var(--up)" : "var(--dn)"}">${ok === null ? "–" : ok ? "✓" : "✗"}</i><span>${t}</span></li>`;
+  const list = `<h4>Your setup rules</h4><ul class="chk">${x.rules.map((v, i) => chk(v, txt[i])).join("")}</ul>${DIR_SEG(H)}`;
+  let h;
+  if (r.sig) {
+    const s = r.sig, col = L ? "var(--up)" : "var(--dn)";
+    const head = s.state === "ready" ? `All setup rules met: ${L ? "buy" : "sell"} now` : s.state === "away" ? "Rules met, but price has moved away" : "Signal already failed";
+    const sub = s.state === "ready" ? `The signal candle closed at ${f(s.entry)} (${tl(s.t, tf)}). Enter at market near that price.` : s.state === "away" ? `Price is now ${f(s.live)}, more than half the risk past the entry. Don't chase it; wait for the next pullback.` : `Price is already beyond the stop at ${f(s.sl)}.`;
+    h = `<div class="anv" style="border-color:${col}"><span class="dir" style="background:${col}">${L ? "LONG" : "SHORT"}</span> <span class="sm">${esc(sym().name)} · ${tf} · ${met} of 5 rules</span><h3>${head}</h3><div class="sm">${sub}</div></div>
+    <div class="kv"><div><small>Entry (market)</small><b>${f(s.entry)}</b></div><div><small>Stop loss</small><b class="dn">${f(s.sl)}</b></div><div><small>Take profit (${s.R}R)</small><b class="up">${f(s.tp)}</b></div><div><small>Risk : reward</small><b>1 : ${s.R}</b></div><div><small>Risk per unit</small><b>${f(s.risk)} (${(s.risk / s.entry * 100).toFixed(2)}%)</b></div><div><small>EMA 33</small><b>${f(s.e33)}</b></div></div>${list}
+    <h4>Entry criteria</h4><ol><li>${L ? "Buy" : "Sell"} at market now, near <b>${f(s.entry)}</b>.</li><li>Skip it if price is already past ${f(s.entry + (L ? .5 : -.5) * s.risk)} (half the risk away). Don't chase.</li><li>Only one trade from this signal.</li></ol>
+    <h4>Exit criteria</h4><ol><li>Stop loss <b>${f(s.sl)}</b>, just ${L ? "below the pullback low" : "above the pullback high"}.</li><li>Take profit <b>${f(s.tp)}</b>, ${s.R}R from entry.</li><li>Set both SL and TP when you place the order and leave them.</li></ol>`;
+  } else {
+    const wait = [];
+    if (!x.rules[0]) wait.push(`a clear ${tf} trend with EMA 8 ${L ? "above" : "below"} EMA 33`);
+    if (!x.rules[1]) wait.push("EMA 8 and EMA 33 to separate clearly (no cross entries)");
+    if (x.rules[3] === false) wait.push(`the ${H} direction to turn ${L ? "bullish" : "bearish"}; until then there is no ${L ? "long" : "short"}`);
+    if (!x.rules[4]) wait.push(`a fresh pullback to EMA 33 (now ${f(x.e33)}) that holds`);
+    if (!x.rules[2]) wait.push(`a clear ${L ? "bullish" : "bearish"} rejection candle that closes near EMA 33`);
+    const l = r.last;
+    h = `<div class="anv"><span class="dir" style="background:#58657a">NO TRADE</span> <span class="sm">${esc(sym().name)} · ${tf} · ${met} of 5 rules met for a ${L ? "long" : "short"}</span><h3>Your setup rules are not all met</h3><div class="sm">Wait for ${wait.join(", then ")}.</div></div>${list}
+    ${l ? `<p class="sm">Last signal: ${l.dir > 0 ? "long" : "short"} at ${f(l.entry)}, ${l.ago} candle${l.ago > 1 ? "s" : ""} ago (${tl(l.t, tf)}). ${l.out === "target" ? "It reached its target." : l.out === "stopped" ? "It hit its stop." : "It is still running, so don't enter late."}</p>` : ""}
+    <div class="bts"><button class="btn" id="rAl">Alert at EMA 33 (${f(x.e33)})</button></div>`;
+  }
+  P.innerHTML = `<div class="an">${STRAT_SEG()}${h}<div class="bts" style="margin:12px 0 4px"><button class="btn" id="anShow">${anShow ? "Hide from chart" : "Show on chart"}</button>${r.sig ? `<button class="btn" id="anPos">Draw position</button>` : ""}<button class="btn" id="anRe">Refresh</button></div>
+  <div style="display:flex;align-items:center;gap:8px;margin:10px 0" class="sm">Target <span class="seg">${[2, 3].map(v => `<button data-r="${v}" aria-pressed="${v === anR()}">${v}R</button>`).join("")}</span></div>
+  <p class="sm">Checked on the last closed ${tf} candle, ${tl(a.at, "1m")}, ${FEEDN[sym().feeds[chartFi]?.[0]] || ""} prices. Not financial advice; check the levels in MT5 before you trade.</p></div>`;
+  wireSeg(drawAn); wireDir();
+  $("#anShow").onclick = () => { anShow = !anShow; drawAn(); redraw(); if (anShow && innerWidth < 760) { tab = null; drawSide(); } };
+  $("#anRe").onclick = () => analyze();
+  P.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { ls.set("sc.R", b.dataset.r); analyze(true); });
+  if ($("#rAl")) $("#rAl").onclick = () => alertDlg({ price: +x.e33.toFixed(n), note: "Price at EMA 33: check your setup rules" });
+  if ($("#anPos")) $("#anPos").onclick = () => {
+    const s = r.sig, i = B.length - 1, q = p => +p.toFixed(n), d = { id: uid(), sym: S.id, type: s.dir > 0 ? "long" : "short", ...styleOf("long"), pts: [{ t: B[i].t, p: q(s.entry) }, { t: timeAt(i + 24), p: q(s.tp) }, { t: B[i].t, p: q(s.sl) }] };
+    commit(d, null); select(d.id); toast("Position drawn on the chart"); if (innerWidth < 760) { tab = null; drawSide(); }
+  };
+}
+function paintAn(c, g, W) {
+  const a = AN; if (!anShow || !a || a.err || a.sym !== S.id || a.tf !== S.tf || !B.length) return;
+  const ac = css("--ac"), up = css("--up"), dn = css("--dn"), mut = css("--mut"), bg = css("--bg"), n = a.dec, f = p => fmtP(p, n);
+  const lab = (t, x, y, col) => { c.font = "11px system-ui,sans-serif"; const w = c.measureText(t).width + 10; x = Math.max(4, Math.min(x - w, W - w - 4)); c.fillStyle = rgba(bg, .85); c.fillRect(x, y - 8, w, 16); c.fillStyle = col; c.fillText(t, x + 5, y); };
+  const hl = (p, t0, t1, col, dash, text) => { const y = Y(p); if (y == null) return; const x0 = t0 == null ? 0 : X(t0, g), x1 = t1 == null ? W : X(t1, g); c.strokeStyle = col; c.lineWidth = 1.3; c.setLineDash(dash ? [5, 4] : []); c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.setLineDash([]); if (text) lab(text, Math.min(x1, W - 60), y - 10, col); };
+  c.save(); c.textBaseline = "middle";
+  if (stratR()) {
+    const r = a.rs, q = r && (r.sig || r.last);
+    if (q) {
+      const x = X(q.t, g), end = B.at(-1).t + 15 * TFMS[S.tf], k = q.dir > 0 ? 1 : -1, yb = Y(q.dir > 0 ? Math.min(q.entry, q.sl) : Math.max(q.entry, q.sl));
+      if (yb != null) { c.fillStyle = ac; c.beginPath(); c.moveTo(x, yb + k * 8); c.lineTo(x - 6, yb + k * 18); c.lineTo(x + 6, yb + k * 18); c.fill(); }
+      if (r.sig) { hl(q.entry, q.t, end, mut, false, `Entry ${f(q.entry)}`); hl(q.sl, q.t, end, dn, false, `SL ${f(q.sl)}`); hl(q.tp, q.t, end, up, false, `TP ${f(q.tp)} (${q.R}R)`); }
+    }
+    c.restore(); return;
+  }
+  const s = a.setup;
+  if (s) {
+    const L = s.dir > 0, end = B.at(-1).t + 15 * TFMS[S.tf];
+    hl(s.pool.p, s.pool.t, s.t, mut, true, `${L ? "SSL" : "BSL"} swept · ${poolName(s.pool, L ? -1 : 1)}`);
+    const x = X(s.t, g), y = Y(L ? s.ext : s.ext ?? s.sweepHigh);
+    if (y != null) { c.fillStyle = ac; c.beginPath(); const k = L ? 1 : -1; c.moveTo(x, y + k * 6); c.lineTo(x - 6, y + k * 16); c.lineTo(x + 6, y + k * 16); c.fill(); }
+    if (s.c != null) hl(s.chochP, s.chochFrom, s.cT, ac, false, "CHoCH"); else hl(s.chochP, s.chochFrom, null, ac, true, `Confirm on close ${L ? "above" : "below"} ${f(s.chochP)}`);
+    if (s.zone) { const y1 = Y(s.zone.top), y2 = Y(s.zone.bot), x0 = X(s.zone.t, g), x1 = X(end, g); if (y1 != null && y2 != null) { c.fillStyle = rgba(ac, .16); c.fillRect(x0, y1, x1 - x0, y2 - y1); c.strokeStyle = rgba(ac, .6); c.lineWidth = 1; c.strokeRect(x0, y1, x1 - x0, y2 - y1); } }
+    if (s.entry != null) { hl(s.entry, s.cT, end, mut, false, `Entry ${f(s.entry)}`); hl(s.sl, s.cT, end, dn, false, `SL ${f(s.sl)}`); hl(s.tp, s.cT, end, up, false, `TP ${f(s.tp)} (${s.R}R)`); if (s.liq) hl(s.liq.p, s.liq.t, end, up, true, `Liquidity ${f(s.liq.p)}`); }
+  } else {
+    if (a.watch.bsl) hl(a.watch.bsl.p, a.watch.bsl.t, null, dn, true, `BSL ${f(a.watch.bsl.p)} · ${poolName(a.watch.bsl, 1)}`);
+    if (a.watch.ssl) hl(a.watch.ssl.p, a.watch.ssl.t, null, up, true, `SSL ${f(a.watch.ssl.p)} · ${poolName(a.watch.ssl, -1)}`);
+  }
+  c.restore();
+}
+
+/* ---------- backtest: replays the Analysis at every candle close ---------- */
+async function fetchRange(feed, tf, from, to, prog) {
+  const [src, coin] = feed, out = [];
+  if (src === "hl") {
+    const itv = tf === "1w" ? "1d" : tf, ms = TFMS[itv]; let s = from;
+    while (s < to) {
+      const e = Math.min(to, s + 4900 * ms);
+      const rows = await hlPost({ type: "candleSnapshot", req: { coin, interval: itv, startTime: Math.floor(s), endTime: Math.floor(e - 1) } });
+      if (!Array.isArray(rows)) throw new Error("no data for " + coin);
+      const bars = rows.map(r => ({ t: r.t, o: +r.o, h: +r.h, l: +r.l, c: +r.c, v: +r.v })).filter(b => b.t >= s && b.t < to);
+      for (const b of bars) if (!out.length || b.t > out.at(-1).t) out.push(b);
+      s = bars.length && bars.at(-1).t + ms > s ? Math.max(e, bars.at(-1).t + ms) : e; prog?.(out.length);
+    }
+    return tf === "1w" ? toWeeks(out) : out;
+  }
+  const urls = src === "bf" ? ["https://fapi.binance.com/fapi/v1/klines?"] : ["https://data-api.binance.vision/api/v3/klines?", "https://api.binance.com/api/v3/klines?"];
+  let s = from;
+  while (s < to) {
+    const q = `symbol=${encodeURIComponent(coin)}&interval=${tf}&startTime=${Math.floor(s)}&endTime=${Math.floor(to - 1)}&limit=1000`;
+    let rows, err;
+    for (const u of urls) { try { rows = await getJSON(u + q); break; } catch (e) { err = e; } }
+    if (!rows) throw err;
+    if (!rows.length) break;
+    for (const r of rows) out.push({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] });
+    s = rows.at(-1)[0] + TFMS[tf]; prog?.(out.length);
+    if (out.length > 120000) break;
+  }
+  return out;
+}
+/* Tries every feed of the symbol and keeps the one that reaches furthest back. */
+async function loadRange(s, tf, from, to, need, prog) {
+  let best = null; const errs = [], order = [chartFi, ...s.feeds.map((_, i) => i).filter(i => i !== chartFi)];
+  for (const fi of order) {
+    if (!s.feeds[fi]) continue;
+    try { const b = await fetchRange(s.feeds[fi], tf, from, to, prog); if (b.length && (!best || b[0].t < best.b[0].t)) best = { fi, b }; if (b.length && b[0].t <= need) break; }
+    catch (e) { errs.push(FEEDN[s.feeds[fi][0]] + ": " + e.message); }
+  }
+  if (!best) throw new Error(errs.join("; ") || "no candles in this range");
+  return best;
+}
+const yieldUI = () => new Promise(r => setTimeout(r, 0));
+async function runBacktest(b, bias, o, prog, stop) {
+  const ms = TFMS[o.tf], trades = [], seen = new Set(), skipped = new Set(), unfilled = new Set(); let pend = null, pos = null, bal = o.bal, peak = o.bal, dd = 0;
+  const eq = [{ t: o.start, v: bal }];
+  const close = (x, how, px) => {
+    const rk = Math.abs(pos.entry - pos.sl), gross = (px - pos.entry) * pos.dir / rk, cost = o.cost / rk, r = gross - cost, pnl = (o.compound ? bal : o.bal) * o.risk / 100 * r;
+    bal += pnl; peak = Math.max(peak, bal); dd = Math.max(dd, (peak - bal) / peak);
+    trades.push({ ...pos, out: px, outT: x.t, outAt: x.t + ms, res: how, gross, cost, r, pnl, bal }); eq.push({ t: x.t, v: bal }); pos = null;
+  };
+  let k0 = b.findIndex(x => x.t >= o.start); if (k0 < 0) k0 = b.length;
+  let lastDay = ""; const dayOf = t => dstr(t);
+  for (let k = Math.max(k0, 120), step = 0; k < b.length && b[k].t < o.end; k++, step++) {
+    if (step % 40 === 0) { prog(k, b.length); await yieldUI(); if (stop()) return null; }
+    const x = b[k];
+    if (pend && !pos && (pend.dir < 0 ? x.h >= pend.entry : x.l <= pend.entry)) { pos = { ...pend, inT: x.t, inK: k }; seen.add(pend.key); lastDay = dayOf(x.t); pend = null; }
+    if (pos) {
+      const hitS = pos.dir < 0 ? x.h >= pos.sl : x.l <= pos.sl, hitT = pos.inK !== k && (pos.dir < 0 ? x.l <= pos.tp : x.h >= pos.tp);
+      if (hitS) close(x, "loss", pos.inK === k ? pos.sl : pos.dir < 0 ? Math.max(pos.sl, x.o) : Math.min(pos.sl, x.o)); else if (hitT) close(x, "win", pos.tp);
+    }
+    if (pos) continue;
+    if (o.oneDay && lastDay === dayOf(x.t)) { if (pend && !seen.has(pend.key)) unfilled.add(pend.key); pend = null; continue; }
+    if (o.strat === "rules") {
+      const w = b.slice(Math.max(0, k - 599), k + 1), d = bias(x.t + ms, x.c), sg = rulesAt(w, HTF[o.tf] && o.h4 ? d : null, o.R);
+      if (sg.ok && seen.has("t:" + sg.touchT)) sg.ok = false;
+      if (sg.ok) { seen.add("t:" + sg.touchT); pos = { dir: sg.dir, entry: sg.entry, sl: sg.sl, tp: sg.tp, key: "r:" + x.t, t: x.t, setT: x.t, inT: x.t, inAt: x.t + ms, inK: -1, kind: "EMA 33 pullback", info: sg, h4d: d }; lastDay = dayOf(x.t); }
+      else if (sg.rules.filter(v => v === false).length === 1 && sg.rules[3] === false) skipped.add(sg.dir + ":" + (sg.touchT || x.t));
+      continue;
+    }
+    const st = scan(b.slice(Math.max(0, k - 599), k + 1), null, o.tf, o.R, true).setup;
+    let ok = !!st && st.stage === "pending", key = st ? st.dir + ":" + st.t : "";
+    if (ok && seen.has(key)) ok = false;
+    if (ok && o.rules) { const d = bias(x.t + ms, x.c); if ((o.h4 && d && d !== st.dir) || !st.ema) { ok = false; skipped.add(key); } }
+    if (pend && (!ok || pend.key !== key) && !seen.has(pend.key)) unfilled.add(pend.key);
+    pend = ok ? { dir: st.dir, entry: st.entry, sl: st.sl, tp: st.tp, key, t: st.t, setT: x.t, kind: st.zone.kind, info: st, h4d: bias(x.t + ms, x.c) } : null;
+  }
+  if (pos) { const x = b[Math.min(b.length - 1, b.findIndex(q => q.t >= o.end) - 1 < 0 ? b.length - 1 : b.findIndex(q => q.t >= o.end) - 1)]; close(x, "open", x.c); }
+  for (const t of trades) unfilled.delete(t.key);
+  return { trades, eq, bal, dd, skipped: skipped.size, unfilled: unfilled.size };
+}
+function htfBias(hb, H, m) {
+  if (m === "ema") { // closed candles plus the running one at the price known at that moment
+    const a = emaArr(hb, 8), z = emaArr(hb, 33); let j = -1;
+    return (T, c) => {
+      while (j + 1 < hb.length && hb[j + 1].t + TFMS[H] <= T) j++;
+      if (j < 38) return 0;
+      return Math.sign(c * 2 / 9 + a[j] * 7 / 9 - (c * 2 / 34 + z[j] * 32 / 34));
+    };
+  }
+  const out = hb.map((_, j) => htfDirOf(hb.slice(Math.max(0, j - 299), j + 1), m).d); let j = -1;
+  return T => { while (j + 1 < hb.length && hb[j + 1].t + TFMS[H] <= T) j++; return j >= 0 ? out[j] : 0; };
+}
+let BT = null, btRun = 0, btData = null; const btSeen = {}; // last result of each direction method, for comparing
+const dstr = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const costs = () => { try { return JSON.parse(ls.get("sc.cost") || "{}"); } catch (e) { return {}; } };
+const h4On = () => ls.get("sc.h4") !== "0"; // backtest only; the live Analysis always checks the 4h
+function btDlg() {
+  const s = sym(), tf = S.tf, last = (() => { try { return JSON.parse(ls.get("sc.bt") || "{}"); } catch (e) { return {}; } })();
+  const from = last.from || dstr(Date.now() - 30 * 864e5), to = last.to || dstr(Date.now()), R = anR();
+  dlg(`Backtest · ${s.name} ${tf}`, `<p class="sm" style="margin:0 0 10px">Replays the Analysis at every ${tf} candle close and takes only the trades it recommends, with the same entry, stop loss and take profit.</p>${STRAT_SEG("stSegB")}
+  <div class="two"><label class="f"><span>From</span><input type="date" id="bF" value="${from}"></label><label class="f"><span>To</span><input type="date" id="bT" value="${to}"></label>
+  <label class="f"><span>Starting balance ($)</span><input type="number" id="bB" min="1" value="${last.bal || 1000}"></label><label class="f"><span>Risk per trade (%)</span><input type="number" id="bK" min="0.1" max="100" step="0.1" value="${last.risk || 2}"></label></div>
+  <label class="f"><span>Spread + commission, in price (MT5 Ask minus Bid, e.g. Ask 100.30, Bid 100.00 = 0.30). Enter 0 to ignore costs.</span><input type="number" id="bS" min="0" step="any" inputmode="decimal" value="${costs()[s.id] ?? ""}" placeholder="Your ${esc(s.name)} spread"></label>
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px" class="sm">Target <span class="seg" id="bR">${[2, 3].map(r => `<button data-r="${r}" aria-pressed="${r === R}">${r}R</button>`).join("")}</span></div>
+  <label class="ck" id="bUw" ${stratR() ? "hidden" : ""}><input type="checkbox" id="bU" ${last.rules === false ? "" : "checked"}>Apply the trend filters (${HTF[tf] ? HTF[tf] + " bias + " : ""}${tf} EMA 8/33), as the Analysis does</label>
+  ${HTF[tf] ? `<div id="bHw" style="display:flex;align-items:center;gap:8px;margin-bottom:10px" class="sm">Take trades <span class="seg" id="bH"><button data-h="1" aria-pressed="${h4On()}">With ${HTF[tf]} direction</button><button data-h="0" aria-pressed="${!h4On()}">Without ${HTF[tf]} direction</button></span></div>` : ""}
+  ${HTF[tf] ? `<div id="bMw" style="display:flex;align-items:center;gap:8px;margin-bottom:12px" class="sm">${HTF[tf]} direction by <span class="seg" id="bM"><button data-m="ema" aria-pressed="${dirM() === "ema"}">EMA 8/33</button><button data-m="structure" aria-pressed="${dirM() !== "ema"}">Structure</button></span></div>` : ""}
+  <label class="ck"><input type="checkbox" id="bD" ${last.oneDay ? "checked" : ""}>One trade per day</label>
+  <label class="ck"><input type="checkbox" id="bC" ${last.compound ? "checked" : ""}>Compound (risk % of the current balance)</label>
+  <div class="bts"><button class="btn p" id="bGo">Run backtest</button><button class="btn" id="bStop" hidden>Stop</button></div><p class="st" id="bSt"></p><div id="bRes"></div>`);
+  $("#modal .dlg").classList.add("wide");
+  $("#bR").onclick = e => { const b = e.target.closest("[data-r]"); if (!b) return; ls.set("sc.R", b.dataset.r); $("#bR").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); };
+  wireSeg(() => { $("#stSegB").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.s === (stratR() ? "rules" : "sweep"))); $("#bUw").hidden = stratR(); showDir(); if (tab === "an") drawAn(); }, "stSegB");
+  const showDir = () => { for (const i of ["#bMw", "#bHw"]) if ($(i)) $(i).style.display = stratR() || $("#bU").checked ? "flex" : "none"; };
+  if ($("#bH")) $("#bH").onclick = e => {
+    const b = e.target.closest("[data-h]"); if (!b || (b.dataset.h === "1") === h4On()) return;
+    ls.set("sc.h4", b.dataset.h); $("#bH").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+    if ($("#bRes .anv") || $("#bGo").disabled) startBT();
+  };
+  $("#bU").onchange = showDir; showDir();
+  if ($("#bM")) $("#bM").onclick = e => {
+    const b = e.target.closest("[data-m]"); if (!b || b.dataset.m === dirM()) return;
+    ls.set("sc.dirm", b.dataset.m); $("#bM").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+    if (tab === "an") analyze(true);
+    if ($("#bRes .anv") || $("#bGo").disabled) startBT(); // show the other result straight away
+  };
+  $("#bGo").onclick = startBT; $("#bStop").onclick = () => { btRun++; $("#bGo").disabled = false; $("#bStop").hidden = true; $("#bSt").textContent = "Stopped."; };
+  if (BT && BT.sym === s.id && BT.tf === tf) showBT();
+  onClose = () => { btRun++; };
+}
+async function startBT() {
+  const s = sym(), tf = S.tf, my = ++btRun, st = m => { if ($("#bSt")) $("#bSt").textContent = m; };
+  const o = { tf, R: anR(), from: $("#bF").value, to: $("#bT").value, bal: +$("#bB").value || 1000, risk: +$("#bK").value || 2, rules: stratR() || $("#bU").checked, compound: $("#bC").checked, oneDay: $("#bD").checked, strat: stratR() ? "rules" : "sweep", dirm: dirM(), h4: !HTF[tf] || h4On() };
+  const cs = $("#bS").value.trim(); if (cs === "" || !(+cs >= 0)) { st("Enter your spread first: Ask minus Bid from MT5. Enter 0 to test without costs."); $("#bS").focus(); return; }
+  o.cost = +cs; ls.set("sc.cost", JSON.stringify({ ...costs(), [s.id]: o.cost }));
+  ls.set("sc.bt", JSON.stringify(o));
+  o.start = new Date(o.from + "T00:00").getTime(); o.end = Math.min(new Date(o.to + "T00:00").getTime() + 864e5, Math.floor(Date.now() / TFMS[tf]) * TFMS[tf]);
+  if (!(o.end > o.start)) { st("The end date must be after the start date, and not in the future."); return; }
+  const n = (o.end - o.start) / TFMS[tf]; if (n > 60000) { st(`That is ${Math.round(n).toLocaleString()} ${tf} candles, too many. Pick a shorter range or a bigger timeframe.`); return; }
+  $("#bGo").disabled = true; $("#bStop").hidden = false; $("#bRes").innerHTML = "";
+  try {
+    st("Loading candles…");
+    const warm = 650 * TFMS[tf], ck = [s.id, tf, o.start, o.end].join("|"), got = btData?.k === ck ? btData.got : await loadRange(s, tf, o.start - warm, o.end, o.start - 150 * TFMS[tf], c => my === btRun && st(`Loading candles… ${c.toLocaleString()}`));
+    if (my !== btRun) return;
+    const H = HTF[tf]; let bias = () => 0, hNote = "";
+    if (H && (o.rules || o.strat === "rules")) {
+      st(`Loading ${H} candles for the bias…`);
+      try { const hb = btData?.k === ck && btData.hb || await fetchRange(s.feeds[got.fi], H, o.start - 320 * TFMS[H], o.end); if (my === btRun) btData = { k: ck, got, hb }; bias = htfBias(hb, H, o.dirm); } catch (e) { hNote = `Could not load ${H} candles, so the bias check was skipped.`; }
+    }
+    if (my !== btRun) return;
+    const t0 = performance.now();
+    const r = await runBacktest(got.b, bias, o, (k, N) => st(`Testing… ${Math.round(Math.max(0, got.b[k].t - o.start) / (o.end - o.start) * 100)}%`), () => my !== btRun);
+    if (!r) return;
+    BT = { ...r, b: got.b, hb: btData?.k === ck ? btData.hb : null, o, sym: s.id, tf, name: s.name, feed: FEEDN[s.feeds[got.fi][0]], first: got.b[0].t, firstIn: got.b.find(x => x.t >= o.start)?.t, dec: dec(), hNote, secs: (performance.now() - t0) / 1000 };
+    if (H && o.rules) { const { dirm, h4, ...rest } = o; const k = s.id + JSON.stringify(rest); BT.cmp = k; (btSeen[k] ||= {})[h4 ? dirm : "none"] = BT; }
+    st(""); showBT(); redraw();
+  } catch (e) { st("Backtest failed: " + e.message); }
+  finally { if (my === btRun && $("#bGo")) { $("#bGo").disabled = false; $("#bStop").hidden = true; } }
+}
+function showBT() {
+  const r = BT, o = r.o, T = r.trades.filter(t => t.res !== "open"), w = T.filter(t => t.r > 0), l = T.filter(t => t.r <= 0), n = r.dec, f = p => fmtP(p, n);
+  const sum = a => a.reduce((s, t) => s + t.pnl, 0), gw = sum(w), gl = -sum(l), net = r.bal - o.bal, netR = r.trades.reduce((s, t) => s + t.r, 0);
+  let streak = 0, worst = 0; for (const t of T) { streak = t.r <= 0 ? streak + 1 : 0; worst = Math.max(worst, streak); }
+  const side = d => { const a = T.filter(t => t.dir === d); return `${a.filter(t => t.r > 0).length} W / ${a.filter(t => t.r <= 0).length} L`; };
+  const money = v => (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+  const grossR = r.trades.reduce((s, t) => s + t.gross, 0), perU = r.trades.reduce((s, t) => s + 1 / Math.abs(t.entry - t.sl), 0), be = grossR > 0 ? grossR / perU : 0;
+  const aw = w.length ? w.reduce((s, t) => s + t.r, 0) / w.length : 0, alr = l.length ? -l.reduce((s, t) => s + t.r, 0) / l.length : 0, need = aw + alr > 0 && w.length && l.length ? (alr / (aw + alr) * 100).toFixed(1) + "%" : "–";
+  const late = r.firstIn && r.firstIn - o.start > 2 * TFMS[r.tf];
+  const box = (k, v, c = "") => `<div><small>${k}</small><b class="${c}">${v}</b></div>`;
+  const H4 = HTF[r.tf], pair = (r.cmp && btSeen[r.cmp]) || {};
+  const row = (name, tr, P, dd, on) => { const C = tr.filter(t => t.res !== "open"), W = C.filter(t => t.r > 0).length, N = C.length, R = tr.reduce((a, t) => a + t.r, 0); return `<tr ${on ? 'style="background:var(--pan2)"' : ""}><td>${name}</td><td class="${P >= 0 ? "up" : "dn"}">${money(P)}</td><td>${tr.length}</td><td>${W}</td><td>${N - W}</td><td>${N ? (W / N * 100).toFixed(1) + "%" : "–"}</td><td>${(R >= 0 ? "+" : "") + R.toFixed(1)}R</td><td>${tr.length ? (R / tr.length).toFixed(2) + "R" : "–"}</td><td>${dd == null ? "–" : (dd * 100).toFixed(1) + "%"}</td></tr>`; };
+  const tbl = (title, rows) => `<h4 style="margin:12px 0 4px">${title}</h4><div style="overflow:auto"><table class="bt cmp"><thead><tr><th>Trades</th><th>P&amp;L</th><th>Count</th><th>Wins</th><th>Losses</th><th>Win rate</th><th>Net R</th><th>Avg</th><th>Max DD</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  const runs = [["ema", `With ${H4}, EMA 8/33`], ["structure", `With ${H4}, structure`], ["none", `Without ${H4}`]].filter(([k]) => pair[k]);
+  let cmp = runs.length > 1 ? tbl(`${H4} direction compared`, runs.map(([k, m]) => row(m, pair[k].trades, pair[k].bal - o.bal, pair[k].dd, pair[k] === r))) : "";
+  if (H4 && o.rules && !o.h4 && r.hb) {
+    const inl = r.trades.filter(t => t.h4d === t.dir), agn = r.trades.filter(t => t.h4d === -t.dir), un = r.trades.filter(t => !t.h4d);
+    cmp += tbl(`These trades, split by the ${H4} (${o.dirm === "ema" ? "EMA 8/33" : "structure"})`, [["In line with " + H4, inl], ["Against " + H4, agn], [H4 + " unclear", un]].filter((q, i) => i < 2 || q[1].length).map(([m, q]) => row(m, q, sum(q), null, false)));
+  }
+  $("#bRes").innerHTML = `<div class="anv" style="border-color:${net >= 0 ? "var(--up)" : "var(--dn)"}"><span class="sm">${esc(r.name)} · ${r.tf} · ${o.from} to ${o.to} · ${o.R}R target · ${o.risk}% risk · ${o.strat === "rules" ? "my setup rules" : "liquidity sweep" + (o.rules ? " + filters" : "")}${HTF[r.tf] && o.rules ? (o.h4 ? ` · with ${HTF[r.tf]} direction by ${o.dirm === "ema" ? "EMA 8/33" : "structure"}` : ` · without ${HTF[r.tf]} direction`) : ""}${o.oneDay ? " · 1 trade/day" : ""}</span><h3 class="${net >= 0 ? "up" : "dn"}" style="font-size:22px">${net >= 0 ? "+" : ""}${money(net)} (${net >= 0 ? "+" : ""}${(net / o.bal * 100).toFixed(1)}%)</h3><div class="sm">Balance ${money(o.bal)} → ${money(r.bal)}, ${o.cost ? `after a spread of ${o.cost}` : "<b>without any trading costs</b>"}</div></div>
+  ${cmp}<div class="kv k3">${box("Trades", r.trades.length)}${box("Wins", w.length, "up")}${box("Losses", l.length, "dn")}${box("Win rate", T.length ? (w.length / T.length * 100).toFixed(1) + "%" : "–")}${box("Win rate to break even", need)}${box("R before costs", (grossR >= 0 ? "+" : "") + grossR.toFixed(1) + "R")}${box("Cost of spread", "-" + (grossR - netR).toFixed(1) + "R", "dn")}${box("Spread that wipes out profit", r.trades.length ? (be ? be.toPrecision(3) : "already a loss") : "–")}${box("Net R", (netR >= 0 ? "+" : "") + netR.toFixed(1) + "R", netR >= 0 ? "up" : "dn")}${box("Profit factor", gl > 0 ? (gw / gl).toFixed(2) : w.length ? "∞" : "–")}${box("Avg per trade", r.trades.length ? (netR / r.trades.length).toFixed(2) + "R" : "–")}${box("Max drawdown", (r.dd * 100).toFixed(1) + "%", "dn")}${box("Longest losing run", worst)}${box("Longs", side(1))}${box("Shorts", side(-1))}${(o.strat === "rules" && !o.h4 ? "" : box(o.strat === "rules" ? "Blocked by " + (HTF[r.tf] || "") + " only" : "Skipped by filters", r.skipped))}${o.strat === "rules" ? "" : box("Orders not filled", r.unfilled)}${box("Gross win / loss", money(gw) + " / " + money(-gl))}${box("Still open at end", r.trades.length - T.length)}</div>
+  <canvas id="bEq" style="width:100%;height:150px;display:block;margin:6px 0 12px"></canvas>
+  ${r.trades.length ? `<div style="display:flex;align-items:center;justify-content:space-between"><h4 style="margin:0">Trades</h4><button class="btn" id="bCsv">Export CSV</button></div><div class="pdfr"><label class="f"><span>Charts of</span><select id="pF"><option value="all">All trades</option><option value="loss">Losses only</option><option value="win">Wins only</option><option value="long">Longs only</option><option value="short">Shorts only</option></select></label><label class="f"><span>From trade #</span><input id="pA" type="number" min="1" max="${r.trades.length}" value="1"></label><label class="f"><span>To trade #</span><input id="pB" type="number" min="1" max="${r.trades.length}" value="${r.trades.length}"></label><button class="btn p" id="pGo2">Export PDF</button></div><p class="sm" id="pSt" style="margin:6px 0 0"></p><div style="overflow:auto;max-height:340px;margin-top:8px"><table class="bt"><thead><tr><th>#</th><th>Entry time</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>Exit</th><th>Result</th><th>P&amp;L</th></tr></thead><tbody>${r.trades.map((t, i) => `<tr data-i="${i}"><td>${i + 1}</td><td>${new Date(t.inAt || t.inT).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "2-digit", ...(TFMS[r.tf] < 864e5 ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}), ...(D.set.tz === "utc" ? { timeZone: "UTC" } : {}) })}</td><td class="${t.dir > 0 ? "up" : "dn"}">${t.dir > 0 ? "Long" : "Short"}</td><td>${f(t.entry)}</td><td>${f(t.sl)}</td><td>${f(t.tp)}</td><td>${f(t.out)}</td><td class="${t.r > 0 ? "up" : "dn"}">${t.res === "open" ? "open " : ""}${t.r >= 0 ? "+" : ""}${t.r.toFixed(2)}R</td><td class="${t.pnl >= 0 ? "up" : "dn"}">${money(t.pnl)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sm">No trades in this range. ${r.skipped ? `${r.skipped} signal${r.skipped > 1 ? "s were" : " was"} skipped by the ${HTF[r.tf] || ""} direction or filters.` : ""}</p>`}
+  <p class="sm" style="margin-top:12px">${r.feed} candles.${late ? ` <b>Data only starts ${tl(r.firstIn, "1d")}</b>, so the test covers less than the range you picked.` : ""} ${r.hNote} Orders fill at the limit price. If one candle touches both the stop and the target, it counts as a loss. Your spread is charged on every trade; swap and slippage are not included. Trades still open at the end are closed at the last price. Click a trade to see it on the chart.</p>`;
+  const c = $("#bEq"), ctx = c.getContext("2d"), dpr = devicePixelRatio || 1, W = c.clientWidth, Hh = c.clientHeight; c.width = W * dpr; c.height = Hh * dpr; ctx.scale(dpr, dpr);
+  const pts = r.eq.concat([{ t: o.end, v: r.bal }]), lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v)), sp = hi - lo || 1, x = t => (t - o.start) / (o.end - o.start) * (W - 8) + 4, y = v => Hh - 18 - (v - lo) / sp * (Hh - 34);
+  ctx.strokeStyle = css("--line"); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(0, y(o.bal)); ctx.lineTo(W, y(o.bal)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = r.bal >= o.bal ? css("--up") : css("--dn"); ctx.lineWidth = 2; ctx.beginPath(); pts.forEach((p, i) => { const X = x(p.t), Y = y(p.v); if (i) { ctx.lineTo(X, y(pts[i - 1].v)); ctx.lineTo(X, Y); } else ctx.moveTo(X, Y); }); ctx.stroke();
+  ctx.fillStyle = css("--mut"); ctx.font = "11px system-ui,sans-serif"; ctx.fillText("Equity  " + money(hi), 4, 11); ctx.fillText(money(lo), 4, Hh - 4);
+  if ($("#pGo2")) {
+    const pick = () => { const N = r.trades.length, a = Math.max(1, Math.min(N, Math.round(+$("#pA").value) || 1)), z = Math.max(1, Math.min(N, Math.round(+$("#pB").value) || N)), k = $("#pF").value, l = []; for (let i = Math.min(a, z) - 1; i < Math.max(a, z); i++) { const t = r.trades[i]; if (k === "all" || (k === "win" && t.r > 0) || (k === "loss" && t.r <= 0) || (k === "long" && t.dir > 0) || (k === "short" && t.dir < 0)) l.push(i); } return { l, note: `${$("#pF").selectedOptions[0].text.toLowerCase()}, #${Math.min(a, z)} to #${Math.max(a, z)}`, name: `backtest-${r.name}-${r.tf}-${o.from}-${o.to}${HTF[r.tf] && !o.h4 ? `-no${HTF[r.tf]}` : ""}-${k}-${Math.min(a, z)}-${Math.max(a, z)}.pdf`.replace(/[^\w.-]/g, "_") }; };
+    const say = m => { if ($("#pSt")) $("#pSt").textContent = m; }, info = () => { const n = pick().l.length; say(n ? `${n} trade${n > 1 ? "s" : ""}, ${1 + Math.ceil(n / 2)} pages. Two trades per page, with the values each rule was checked on.` : "No trades match."); };
+    ["#pF", "#pA", "#pB"].forEach(i => $(i).oninput = info); info();
+    $("#pGo2").onclick = async () => {
+      const q = pick(); if (!q.l.length) return; $("#pGo2").disabled = true;
+      try {
+        const bl = await backtestPdf(r, q.l, q.note, (i, N) => say(`Making the PDF… ${Math.round(i / N * 100)}%`)), file = new File([bl], q.name, { type: "application/pdf" }); let done = false;
+        if (matchMedia("(pointer:coarse)").matches && navigator.canShare?.({ files: [file] })) try { await navigator.share({ files: [file] }); done = true; } catch (e) { done = e.name === "AbortError"; }
+        if (!done) { const a = document.createElement("a"); a.href = URL.createObjectURL(bl); a.download = q.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+        say(`PDF ready: ${q.l.length} trades, ${(bl.size / 1048576).toFixed(1)} MB.`);
+      } catch (e) { console.error(e); say("Could not make the PDF: " + e.message); }
+      if ($("#pGo2")) $("#pGo2").disabled = false;
+    };
+  }
+  if ($("#bCsv")) $("#bCsv").onclick = () => {
+    const rows = [["#", "entry_time", "side", "entry", "sl", "tp", "exit_time", "exit", "result", "R_before_cost", "cost_R", "R", "pnl", "balance", "htf_direction"], ...r.trades.map((t, i) => [i + 1, new Date(t.inAt || t.inT).toISOString(), t.dir > 0 ? "long" : "short", t.entry.toFixed(n), t.sl.toFixed(n), t.tp.toFixed(n), new Date(t.outAt).toISOString(), t.out.toFixed(n), t.res, t.gross.toFixed(3), t.cost.toFixed(3), t.r.toFixed(3), t.pnl.toFixed(2), t.bal.toFixed(2), t.h4d > 0 ? "bullish" : t.h4d < 0 ? "bearish" : ""])];
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.map(x => x.join(",")).join("\n")], { type: "text/csv" })); a.download = `backtest-${r.name}-${r.tf}-${o.from}-${o.to}${HTF[r.tf] && !o.h4 ? `-no${HTF[r.tf]}` : ""}.csv`; a.click();
+  };
+  $("#bRes").querySelector("table.bt:not(.cmp) tbody")?.addEventListener("click", e => {
+    const tr = e.target.closest("tr"); if (!tr) return; const t = r.trades[+tr.dataset.i];
+    if (!B.length || t.inT < B[0].t) { toast("That trade is older than the candles on the chart. Scroll the chart left to load more history, then try again.", 5000); return; }
+    closeDlg(); const a = idxOf(t.setT), z = idxOf(t.outT); chart.timeScale().setVisibleLogicalRange({ from: a - 40, to: Math.max(z, a) + 25 });
+  });
+}
+function paintBT(c, g, W) {
+  const r = BT; if (!r || r.sym !== S.id || r.tf !== S.tf || !B.length) return;
+  c.save(); c.lineWidth = 1.5;
+  for (const t of r.trades) {
+    if (t.outT < B[0].t) continue;
+    const x1 = X(t.inT, g), x2 = X(t.outT, g), y1 = Y(t.entry), y2 = Y(t.out); if (y1 == null || y2 == null || x2 < 0 || x1 > W) continue;
+    const col = t.r > 0 ? css("--up") : css("--dn"); c.strokeStyle = col; c.fillStyle = col; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.arc(x1, y1, 4, 0, 7); c.fill(); c.beginPath(); c.rect(x2 - 3.5, y2 - 3.5, 7, 7); c.fill();
+    c.font = "11px system-ui,sans-serif"; c.fillText(`${t.dir > 0 ? "L" : "S"} ${t.r >= 0 ? "+" : ""}${t.r.toFixed(1)}R`, x2 + 6, y2 + (t.dir > 0 === t.r > 0 ? -8 : 12));
+  }
+  c.restore();
+}
+
+/* ---------- backtest PDF: a small vector PDF writer, no library ---------- */
+const PC = { ink: "#1a2230", mut: "#667085", line: "#dfe3ea", up: "#0f8f69", dn: "#cc3f3d", e8: "#2f7fd6", e33: "#c98a14", ac: "#7a4fd0", red: "#fbe3e2", grn: "#dff3ec", zone: "#eee6fb" };
+class Pdf {
+  constructor() { this.pages = []; this.W = 842; this.H = 595; this.mc = document.createElement("canvas").getContext("2d"); }
+  page() { this.o = []; this.pages.push(this.o); this.fs = this.ss = ""; }
+  n(v) { return (Math.round(v * 100) / 100).toString(); }
+  col(c, op) { const k = op === "rg" ? "fs" : "ss"; if (this[k] === c) return; this[k] = c; const x = parseInt(c.slice(1), 16); this.o.push([x >> 16 & 255, x >> 8 & 255, x & 255].map(v => (v / 255).toFixed(3)).join(" ") + " " + op); }
+  rect(x, y, w, h, c) { this.col(c, "rg"); this.o.push(`${this.n(x)} ${this.n(this.H - y - h)} ${this.n(w)} ${this.n(h)} re f`); }
+  path(pts, c, w = 1, dash = "") { if (pts.length < 2) return; this.col(c, "RG"); this.o.push(`${w} w [${dash}] 0 d ` + pts.map((p, i) => `${this.n(p[0])} ${this.n(this.H - p[1])} ${i ? "l" : "m"}`).join(" ") + " S"); }
+  tri(x, y, up, c, s = 4) { this.col(c, "rg"); const k = up ? 1 : -1; this.o.push([[x, y], [x - s, y + k * s * 1.6], [x + s, y + k * s * 1.6]].map((p, i) => `${this.n(p[0])} ${this.n(this.H - p[1])} ${i ? "l" : "m"}`).join(" ") + " f"); }
+  clean(s) { return String(s).replace(/[–—]/g, "-").replace(/→/g, "->").replace(/·/g, "|").replace(/≥/g, ">=").replace(/[^\x20-\x7e]/g, "?"); }
+  wid(s, z, b) { this.mc.font = `${b ? "bold " : ""}${z}px Helvetica,Arial,sans-serif`; return this.mc.measureText(this.clean(s)).width; }
+  text(s, x, y, z = 8, c = PC.ink, b = false, al = "l") { s = this.clean(s); if (al === "r") x -= this.wid(s, z, b); this.col(c, "rg"); this.o.push(`BT /${b ? "B" : "F"} ${z} Tf ${this.n(x)} ${this.n(this.H - y)} Td (${s.replace(/[\\()]/g, "\\$&")}) Tj ET`); }
+  async blob() {
+    const enc = s => Uint8Array.from(s, ch => ch.charCodeAt(0) & 255), out = []; let len = 0; const off = [];
+    const add = d => { const u = typeof d === "string" ? enc(d) : d; out.push(u); len += u.length; };
+    const obj = (i, body) => { off[i] = len; add(`${i} 0 obj\n`); body(); add("\nendobj\n"); };
+    const N = this.pages.length; add("%PDF-1.4\n");
+    obj(1, () => add("<</Type/Catalog/Pages 2 0 R>>"));
+    obj(2, () => add(`<</Type/Pages/Count ${N}/Kids[${this.pages.map((_, i) => `${5 + i * 2} 0 R`).join(" ")}]>>`));
+    obj(3, () => add("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"));
+    obj(4, () => add("<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold/Encoding/WinAnsiEncoding>>"));
+    for (let i = 0; i < N; i++) {
+      let d = enc(this.pages[i].join("\n")), f = "";
+      if (window.CompressionStream) { d = new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer()); f = "/Filter/FlateDecode"; }
+      obj(5 + i * 2, () => add(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${this.W} ${this.H}]/Resources<</Font<</F 3 0 R/B 4 0 R>>>>/Contents ${6 + i * 2} 0 R>>`));
+      obj(6 + i * 2, () => { add(`<<${f}/Length ${d.length}>>stream\n`); add(d); add("\nendstream"); });
+    }
+    const x = len, M = 5 + N * 2;
+    add(`xref\n0 ${M}\n0000000000 65535 f \n` + Array.from({ length: M - 1 }, (_, i) => String(off[i + 1]).padStart(10, "0") + " 00000 n \n").join("") + `trailer<</Size ${M}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
+    return new Blob(out, { type: "application/pdf" });
+  }
+}
+const pdfT = t => new Date(t).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, ...(D.set.tz === "utc" ? { timeZone: "UTC" } : {}) });
+function niceTicks(lo, hi, n) { const r = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(r)), s = [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= r), o = []; for (let v = Math.ceil(lo / s) * s; v <= hi; v += s) o.push(v); return o; }
+/* Candle plot in the box; returns x(i) and y(price). i counts from the first bar given. */
+function pdfPlot(p, bars, box, ex, f, tick) {
+  const [bx, by, bw, bh] = box; let lo = Math.min(...bars.map(b => b.l), ...ex), hi = Math.max(...bars.map(b => b.h), ...ex); const pad = (hi - lo) * .05 || 1; lo -= pad; hi += pad;
+  const st = bw / bars.length, x = i => bx + (i + .5) * st, y = v => by + (hi - v) / (hi - lo) * bh;
+  p.rect(bx, by, bw, bh, "#fbfcfd");
+  for (const v of niceTicks(lo, hi, 5)) { p.path([[bx, y(v)], [bx + bw, y(v)]], PC.line, .4); p.text(f(v), bx - 3, y(v) + 2.3, 6, PC.mut, false, "r"); }
+  const k = Math.max(1, Math.ceil(bars.length / tick)); for (let i = 0; i < bars.length - k / 2; i += k) { p.path([[x(i), by + bh], [x(i), by + bh + 3]], PC.mut, .4); p.text(pdfT(bars[i].t), x(i) - 2, by + bh + 10, 6, PC.mut); }
+  return { x, y, st, draw() { const w = Math.max(.5, st * .68); for (let i = 0; i < bars.length; i++) { const b = bars[i], c = b.c >= b.o ? PC.up : PC.dn, t = Math.min(y(b.o), y(b.c)); p.path([[x(i), y(b.h)], [x(i), y(b.l)]], c, Math.min(.7, st * .3)); p.rect(x(i) - w / 2, t, w, Math.max(.4, Math.abs(y(b.o) - y(b.c))), c); } } };
+}
+function pdfTrade(p, r, no, top, ctx) {
+  const t = r.trades[no], n = r.dec, f = v => fmtP(v, n), { b, e8, e33, at, hd } = ctx, L = t.dir > 0, q = t.info || {}, rules = r.o.strat === "rules", si = at.get(t.setT), ei = at.get(t.inT), xi = at.get(t.outT);
+  const first = rules ? at.get(q.awayT) ?? si : Math.min(at.get(q.pool?.t) ?? si, at.get(q.t) ?? si), from = Math.max(0, Math.max(first, si - 90) - 40), to = Math.min(b.length - 1, xi + 10, from + 259), bars = b.slice(from, to + 1), win = t.r > 0;
+  p.rect(28, top, 786, 15, win ? PC.grn : PC.red);
+  p.text(`#${no + 1}  ${L ? "LONG" : "SHORT"}  ${t.res === "open" ? "OPEN AT END" : win ? "WIN" : "LOSS"}  ${t.r >= 0 ? "+" : ""}${t.r.toFixed(2)}R`, 33, top + 10.5, 9.5, win ? PC.up : PC.dn, true);
+  p.text(`Entry ${f(t.entry)} at ${pdfT(t.inAt || t.inT)}   SL ${f(t.sl)}   TP ${f(t.tp)}   Exit ${f(t.out)} in candle ${pdfT(t.outT)}   Risk ${f(Math.abs(t.entry - t.sl))}`, 809, top + 10.5, 7.5, PC.ink, false, "r");
+  // the values the rules were checked on
+  const z = b[si], h = hd(t.setT + TFMS[r.tf], z.c, si), H = HTF[r.tf], ln = [];
+  if (rules) {
+    ln.push(`S1 EMA 8 ${f(q.e8)} ${L ? ">" : "<"} EMA 33 ${f(q.e33)}   |   S2 ${q.since >= 200 ? "200+" : q.since} candles since the cross, gap ${f(Math.abs(q.gap))}   |   S3 signal candle ${pdfT(z.t)}: open ${f(z.o)}, close ${f(z.c)}, previous close ${f(b[si - 1].c)}, ${q.dist.toFixed(1)} ATR from EMA 33`);
+    const ti = at.get(q.touchT), tb = b[ti]; ln.push(`S4 ${H ? `${H} ${h.d > 0 ? "bullish" : h.d < 0 ? "bearish" : "unclear"}: ${h.why}${r.o.h4 ? "" : h.d === t.dir ? " (in line, not required)" : " (AGAINST, not required)"}` : "no higher timeframe"}   |   S5 last away from EMA 33 ${pdfT(q.awayT)}, first touch ${pdfT(tb.t)}: ${L ? "low" : "high"} ${f(L ? tb.l : tb.h)}, EMA 33 ${f(e33[ti])}, tolerance ${f(.1 * q.atr)}`);
+  } else {
+    ln.push(`Swept ${poolName(q.pool, L ? -1 : 1)} ${f(q.pool.p)} at ${pdfT(q.t)}, to ${f(q.ext)}   |   CHoCH close ${L ? "above" : "below"} ${f(q.chochP)} at ${pdfT(q.cT)}   |   Entry zone ${q.zone.kind} ${f(q.zone.bot)} - ${f(q.zone.top)}`);
+    ln.push(`Order set at close of ${pdfT(z.t)}   |   EMA 8 ${f(e8[si])}, EMA 33 ${f(e33[si])}   |   ${H ? `${H} ${h.d > 0 ? "bullish" : h.d < 0 ? "bearish" : "unclear"}: ${h.why}` : ""}${r.o.rules ? "" : "   |   trend filters off"}`);
+  }
+  ln.forEach((s, i) => p.text(s, 33, top + 25 + i * 10, 6.9, PC.ink));
+  const g = pdfPlot(p, bars, [70, top + 41, 680, 186], [t.entry, t.sl, t.tp, t.out], f, 9), X = i => Math.max(70, Math.min(750, g.x(i - from))), xa = X(ei) + (rules ? g.st / 2 : 0), xb = Math.max(xa + 2, X(Math.min(xi, to)) + g.st / 2);
+  const bx = (v, c) => p.rect(xa, Math.min(g.y(t.entry), g.y(v)), xb - xa, Math.abs(g.y(t.entry) - g.y(v)), c); bx(t.tp, PC.grn); bx(t.sl, PC.red);
+  if (!rules) {
+    const y1 = g.y(q.zone.top), y2 = g.y(q.zone.bot), zi = X(at.get(q.zone.t) ?? si); p.rect(zi, y1, Math.max(2, xa - zi), y2 - y1, PC.zone);
+    p.path([[X(at.get(q.pool.t) ?? from), g.y(q.pool.p)], [X(at.get(q.t)), g.y(q.pool.p)]], PC.mut, .8, "3 2"); p.path([[X(at.get(q.chochFrom) ?? from), g.y(q.chochP)], [X(at.get(q.cT)), g.y(q.chochP)]], PC.ac, .9);
+  }
+  g.draw();
+  for (const [a, c] of [[e8, PC.e8], [e33, PC.e33]]) { const pt = []; for (let i = from; i <= to; i++) { const y = g.y(a[i]); if (y >= top + 41 && y <= top + 227) pt.push([g.x(i - from), y]); else if (pt.length) { p.path(pt.splice(0), c, .9); } } p.path(pt, c, .9); }
+  for (const [v, c] of [[t.tp, PC.up], [t.entry, PC.ink], [t.sl, PC.dn]]) p.path([[xa, g.y(v)], [750, g.y(v)]], c, .6, "2 2");
+  const mark = (i, s, c, above) => { if (i == null || i < from || i > to) return; const y = above ? g.y(b[i].h) - 3 : g.y(b[i].l) + 3; p.tri(g.x(i - from), y, !above, c, 3); p.text(s, g.x(i - from) - p.wid(s, 6, true) / 2, above ? y - 7 : y + 11.5, 6, c, true); };
+  if (rules) { const ti = at.get(q.touchT); if (ti !== si) mark(ti, "P", PC.ac, !L); mark(si, "S", PC.ink, !L); } else { mark(at.get(q.t), "SWEEP", PC.ac, !L); mark(ei, "E", PC.ink, !L); }
+  if (xi <= to) mark(xi, "X", win ? PC.up : PC.dn, win === L); else p.text(`Trade closes ${xi - to} candles after this chart ends`, 746, top + 50, 7, PC.dn, true, "r");
+  const lab = [[t.tp, "TP", PC.up], [t.entry, "Entry", PC.ink], [t.sl, "SL", PC.dn]].map(v => ({ y: g.y(v[0]) + 2.5, s: `${v[1]} ${f(v[0])}`, c: v[2] })).sort((a, c) => a.y - c.y);
+  for (let i = 1; i < 3; i++) lab[i].y = Math.max(lab[i].y, lab[i - 1].y + 8); lab.forEach(v => p.text(v.s, 753, v.y, 6.5, v.c, true));
+}
+async function backtestPdf(r, list, note, prog) {
+  const p = new Pdf(), o = r.o, b = r.b, f = v => fmtP(v, r.dec), e8 = emaArr(b, 8), e33 = emaArr(b, 33), at = new Map(b.map((x, i) => [x.t, i])), H = HTF[r.tf], hb = r.hb || [], a8 = emaArr(hb, 8), a33 = emaArr(hb, 33);
+  const hd = (T, c) => {
+    if (!H || !hb.length) return { d: 0, why: H + " candles were not used in this test" };
+    let lo = 0, hi = hb.length; while (lo < hi) { const m = (lo + hi) >> 1; hb[m].t + TFMS[H] <= T ? lo = m + 1 : hi = m; } const j = lo - 1; if (j < 38) return { d: 0, why: "not enough candles" };
+    if (o.dirm !== "ema") return biasOf(hb.slice(Math.max(0, j - 299), j + 1));
+    const x = c * 2 / 9 + a8[j] * 7 / 9, y = c * 2 / 34 + a33[j] * 32 / 34; return { d: Math.sign(x - y), why: `EMA 8 ${f(x)} ${x > y ? ">" : "<"} EMA 33 ${f(y)}` };
+  };
+  const T = r.trades.filter(t => t.res !== "open"), w = T.filter(t => t.r > 0).length, netR = r.trades.reduce((s, t) => s + t.r, 0), P = r.bal - o.bal;
+  p.page(); p.text(`Backtest: ${r.name} ${r.tf}`, 30, 38, 18, PC.ink, true); p.text(`${o.from} to ${o.to}   |   ${r.feed} candles   |   made ${pdfT(Date.now())}, times in ${D.set.tz === "utc" ? "UTC" : "local time (UTC" + (new Date().getTimezoneOffset() <= 0 ? "+" : "-") + Math.abs(new Date().getTimezoneOffset() / 60) + ")"}`, 30, 53, 8.5, PC.mut);
+  const kv = [["Strategy", o.strat === "rules" ? "My setup rules" : "Liquidity sweep" + (o.rules ? " + trend filters" : "")], ["Higher timeframe", H && o.rules && o.h4 ? `${H} by ${o.dirm === "ema" ? "EMA 8/33" : "structure"}` : "not used"], ["Target / risk", `${o.R}R / ${o.risk}%${o.compound ? ", compound" : ""}`], ["Spread", String(o.cost)], ["One trade per day", o.oneDay ? "yes" : "no"], ["Balance", `$${o.bal.toFixed(2)} -> $${r.bal.toFixed(2)} (${P >= 0 ? "+" : ""}${(P / o.bal * 100).toFixed(1)}%)`], ["Trades", `${r.trades.length}: ${w} wins, ${T.length - w} losses${r.trades.length > T.length ? ", 1 open" : ""}`], ["Win rate", T.length ? (w / T.length * 100).toFixed(1) + "%" : "-"], ["Net R", netR.toFixed(1) + "R"], ["Max drawdown", (r.dd * 100).toFixed(1) + "%"]];
+  kv.forEach(([k, v], i) => { const x = 30 + (i % 5) * 158, y = 74 + Math.floor(i / 5) * 26; p.text(k, x, y, 7, PC.mut); p.text(v, x, y + 10, 8.5, PC.ink, true); });
+  const k0 = b.findIndex(x => x.t >= o.start), rng = b.slice(k0).filter(x => x.t < o.end), m = Math.max(1, Math.ceil(rng.length / 300)), ov = [];
+  for (let i = 0; i < rng.length; i += m) { const q = rng.slice(i, i + m); ov.push({ t: q[0].t, o: q[0].o, h: Math.max(...q.map(x => x.h)), l: Math.min(...q.map(x => x.l)), c: q.at(-1).c }); }
+  p.text(`Whole period, ${list.length} trade${list.length === 1 ? "" : "s"} marked (${note})${m > 1 ? `, each bar is ${m} candles` : ""}. Triangle up = long, down = short; green = win, red = loss.`, 30, 136, 7.5, PC.mut);
+  const g = pdfPlot(p, ov, [70, 144, 740, 270], [], f, 9); g.draw(); const pos = t => (at.get(t) - k0) / m - .5;
+  for (const no of list) { const t = r.trades[no], x = g.x(pos(t.inT)), y = g.y(t.entry); p.tri(x, y, t.dir > 0, t.r > 0 ? PC.up : PC.dn, 3.2); if (list.length <= 60) p.text(no + 1, x + 4, y + (t.dir > 0 ? 9 : -4), 6, PC.ink, true); }
+  const vs = r.eq.map(e => e.v), lo = Math.min(...vs), hi = Math.max(...vs), ey = v => 555 - (v - lo) / (hi - lo || 1) * 95, exx = t => 70 + (t - o.start) / (o.end - o.start) * 740, pt = []; r.eq.forEach((e, i) => { if (i) pt.push([exx(e.t), ey(vs[i - 1])]); pt.push([exx(e.t), ey(e.v)]); }); pt.push([810, ey(r.bal)]);
+  p.text("Balance over all trades", 30, 444, 7.5, PC.mut); p.text(hi.toFixed(0), 67, 463, 6, PC.mut, false, "r"); p.text(lo.toFixed(0), 67, 557, 6, PC.mut, false, "r"); p.path([[70, ey(o.bal)], [810, ey(o.bal)]], PC.line, .6, "3 3"); p.path(pt, r.bal >= o.bal ? PC.up : PC.dn, 1.2);
+  p.text(o.strat === "rules" ? "On the trade pages: P = first touch of EMA 33, S = signal candle (entry at its close), X = exit candle. Blue = EMA 8, orange = EMA 33. Green area = target, red area = risk." : "On the trade pages: purple area = entry zone, purple line = CHoCH, dashed line = swept level, E = entry candle, X = exit candle. Blue = EMA 8, orange = EMA 33.", 30, 578, 7, PC.mut);
+  for (let i = 0; i < list.length; i++) {
+    if (i % 2 === 0) { p.page(); p.text(`${r.name} ${r.tf}   ${o.from} to ${o.to}`, 28, 22, 7.5, PC.mut); p.text(`Page ${p.pages.length} of ${1 + Math.ceil(list.length / 2)}`, 814, 22, 7.5, PC.mut, false, "r"); }
+    pdfTrade(p, r, list[i], i % 2 ? 312 : 32, { b, e8, e33, at, hd });
+    if (i % 20 === 0) { prog(i, list.length); await yieldUI(); }
+  }
+  return p.blob();
+}
+
 /* ---------- side panel ---------- */
 let tab = innerWidth > 1100 ? "watch" : null;
 function showTab(t) { tab = tab === t ? null : t; drawSide(); }
 function drawSide() {
   $("#side").hidden = !tab; if (!tab) return;
-  $("#side .tabs").innerHTML = `<button data-t="watch" aria-pressed="${tab === "watch"}">Watchlist</button><button data-t="alerts" aria-pressed="${tab === "alerts"}">Alerts</button><button class="x" data-t="" aria-label="Close panel">${I.x}</button>`;
+  $("#side .tabs").innerHTML = `<button data-t="watch" aria-pressed="${tab === "watch"}">Watchlist</button><button data-t="alerts" aria-pressed="${tab === "alerts"}">Alerts</button><button data-t="an" aria-pressed="${tab === "an"}">Analysis</button><button class="x" data-t="" aria-label="Close panel">${I.x}</button>`;
   $("#side .tabs").onclick = e => { const b = e.target.closest("button"); if (b) { tab = b.dataset.t || null; drawSide(); } };
-  tab === "watch" ? drawWatch() : drawAlerts();
+  tab === "watch" ? drawWatch() : tab === "an" ? drawAn() : drawAlerts();
 }
 function drawWatch() {
   if (tab !== "watch") return;
@@ -1153,12 +1852,12 @@ function drawAlerts() {
 function drawTop() {
   const n = live("alert").filter(a => a.on).length;
   $("#symBtn").innerHTML = esc(sym()?.name || "Symbols") + I.dn; $("#indBtn").innerHTML = I.ind + '<span class="lb">Averages</span>';
-  $("#alBtn").innerHTML = I.bell + '<span class="lb">Alerts</span>' + (n ? `<span class="badge">${n}</span>` : ""); $("#setBtn").innerHTML = I.gear;
+  $("#alBtn").innerHTML = I.bell + '<span class="lb">Alerts</span>' + (n ? `<span class="badge">${n}</span>` : ""); $("#setBtn").innerHTML = I.gear; $("#anBtn").innerHTML = I.an + '<span class="lb">Analysis</span>'; $("#btBtn").innerHTML = I.bt + '<span class="lb">Backtest</span>';
   $("#tfs").innerHTML = TFS.map(t => `<button data-tf="${t}" aria-pressed="${t === S.tf}">${t}</button>`).join("");
   const tb = $("#tfs"), ab = tb.querySelector("[aria-pressed=true]"); if (ab) tb.scrollLeft = ab.offsetLeft - tb.offsetLeft - tb.clientWidth / 2 + 16;
 }
 $("#tfs").onclick = e => { const t = e.target.dataset.tf; if (t && t !== S.tf) { S.tf = t; load(); } };
-$("#symBtn").onclick = () => showTab("watch"); $("#alBtn").onclick = () => showTab("alerts"); $("#indBtn").onclick = maDlg; $("#setBtn").onclick = openSettings; $("#sync").onclick = () => clientId() ? sync(true) : openSettings(); $("#sound").onclick = unlock;
+$("#symBtn").onclick = () => showTab("watch"); $("#alBtn").onclick = () => showTab("alerts"); $("#btBtn").onclick = btDlg; $("#anBtn").onclick = () => { if (tab === "an") analyze(); else showTab("an"); }; $("#indBtn").onclick = maDlg; $("#setBtn").onclick = openSettings; $("#sync").onclick = () => clientId() ? sync(true) : openSettings(); $("#sound").onclick = unlock;
 
 /* ---------- add symbol ---------- */
 let CAT = null;
