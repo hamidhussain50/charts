@@ -183,7 +183,7 @@ table.bt tbody tr{cursor:pointer}table.cmp tbody tr{cursor:default}table.cmp th:
 <div id="ctx" hidden></div><div id="modal"></div><div id="ringBox"></div><div id="toast" role="status"></div>
 <script type="text/plain" id="watcherSrc">/* Steadfast Charts - alert watcher for Cloudflare Workers (free plan).
    Needs: a D1 database bound as DB, and a Cron Trigger of  * * * * *            */
-const APP_KEY = "__KEY__";
+const APP_KEY = "__KEY__"; // when no key is filled in, the first app that connects is paired with this checker
 /* ---- shared by the app and the cloud watcher: price feeds + alert rules ---- */
 const TFMS = { "1m": 6e4, "5m": 3e5, "15m": 9e5, "1h": 36e5, "4h": 144e5, "1d": 864e5, "1w": 6048e5 };
 const COOL = 3e5; // "every time" alerts rest 5 minutes after firing
@@ -430,11 +430,28 @@ async function checkSetups(DB, errs) {
   }
   return on.length;
 }
+async function allowed(req, DB) {
+  const got = (req.headers.get("Authorization") || "").replace(/^Bearer /, "");
+  if (!APP_KEY.startsWith("__")) return got === APP_KEY;
+  if (got.length < 32) return false;
+  await DB.prepare("INSERT INTO meta(k,v) VALUES('key',?) ON CONFLICT(k) DO NOTHING").bind(JSON.stringify(got)).run();
+  return (await getMeta(DB, "key")) === got;
+}
+/* The locked-phone test: sent by the timer, not by the app, so it proves that the whole chain works. */
+async function pocketTest(DB) {
+  const t = await getMeta(DB, "test"); if (!t || Date.now() < t) return;
+  await DB.prepare("DELETE FROM meta WHERE k='test'").run();
+  const p = await getMeta(DB, "push"); let err = "";
+  if (!p || !p.user || !p.token) err = "Pushover keys missing";
+  else try { const r = await pushover(p, "Pocket test: it works", "Your alerts reach you with the phone locked and the app closed."); if (!r.ok) err = "Pushover said: " + (await r.text()).slice(0, 200); } catch (e) { err = e.message; }
+  await setMeta(DB, "tested", { at: Date.now(), err });
+}
 async function run(env) {
   await init(env.DB);
   let passes = 1;
   for (let i = 0; i < passes; i++) {
     if (i) await sleep(19000);
+    try { await pocketTest(env.DB); } catch (e) { }
     const errs = [], s = await check(env.DB, errs); let setups = 0;
     try { setups = await checkSetups(env.DB, errs); } catch (e) { errs.push("setup alerts: " + e.message); }
     passes = s.symbols > 6 ? 1 : setups && s.symbols > 3 ? 2 : 3; // stay inside the free plan's 50 requests per run
@@ -446,10 +463,10 @@ export default {
   async fetch(req, env) {
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
     if (req.method !== "POST") return new Response("Steadfast Charts watcher is running.", { headers: CORS });
-    if (req.headers.get("Authorization") !== "Bearer " + APP_KEY) return reply({ error: "Wrong key. Copy the code from the app again and redeploy." }, 401);
     if (!env.DB) return reply({ error: "Database missing. Add a D1 binding with the variable name DB." }, 500);
     try {
       await init(env.DB);
+      if (!await allowed(req, env.DB)) return reply({ error: "This checker belongs to another device. On that device press Copy link for my other device, and paste that link here." }, 401);
       const b = await req.json(), path = new URL(req.url).pathname;
       if (path === "/sync") {
         if (b.push) await setMeta(env.DB, "push", b.push);
@@ -461,7 +478,7 @@ export default {
         await env.DB.prepare("DELETE FROM setups WHERE json_extract(j,'$.del')=1 AND u<?").bind(Date.now() - 60 * 864e5).run();
         const su = (await env.DB.prepare("SELECT id,sig,last FROM setups WHERE sig>0 AND last IS NOT NULL").all()).results;
         const { results } = await env.DB.prepare("SELECT id,fired,price FROM alerts WHERE fired>0").all();
-        return reply({ ok: true, v: 2, now: Date.now(), setups: su, state: results, status: await getMeta(env.DB, "status") });
+        return reply({ ok: true, v: 3, now: Date.now(), setups: su, state: results, status: await getMeta(env.DB, "status"), tested: await getMeta(env.DB, "tested") });
       }
       if (path === "/fire") {
         const r = await env.DB.prepare("SELECT * FROM alerts WHERE id=?").bind(String(b.id)).first();
@@ -475,6 +492,7 @@ export default {
         if (!r) return reply({ ok: true, known: false });
         return reply({ ok: true, known: true, sent: await signal(env.DB, JSON.parse(r.j), +b.sig, { title: String(b.last.title).slice(0, 200), text: String(b.last.text).slice(0, 800), at: Date.now() }) });
       }
+      if (path === "/test" && b.pocket) { await setMeta(env.DB, "test", Date.now() + 15000); return reply({ ok: true, now: Date.now() }); }
       if (path === "/test") {
         const p = await getMeta(env.DB, "push");
         if (!p || !p.user || !p.token) return reply({ error: "Save your Pushover keys first." }, 400);
@@ -714,7 +732,12 @@ function setOpt(o) { Object.assign(D.set, o); D.setAt = Date.now(); saveLocal();
 function mergeRemote(r) {
   if (!r || typeof r !== "object") return false; let ch = false;
   for (const k of KINDS) for (const [id, o] of Object.entries(r[k] || {})) if (o && o.id === id && (o.u || 0) > (D[k][id]?.u || 0)) { D[k][id] = o; ch = true; }
-  if ((r.setAt || 0) > D.setAt && r.set) { D.set = { ...DEF_SET, ...r.set }; D.setAt = r.setAt; ch = true; }
+  if (r.set) { // newest settings win, but a new device's empty keys never wipe the ones already saved
+    const mine = D.set, nw = (r.setAt || 0) > D.setAt, a = { ...DEF_SET, ...(nw ? r.set : mine) }, o = nw ? mine : r.set; let fill = false;
+    if (!a.wUrl && o.wUrl) { a.wUrl = o.wUrl; a.wKey = o.wKey; fill = true; } if (!a.wKey && o.wKey) { a.wKey = o.wKey; fill = true; }
+    if (!a.puUser && !a.puToken && o.puUser) { a.puUser = o.puUser; a.puToken = o.puToken; fill = true; }
+    if (nw || fill) { D.set = a; D.setAt = Math.max(D.setAt, r.setAt || 0) + (fill ? 1 : 0); ch = true; }
+  }
   const old = Date.now() - 90 * 864e5;
   for (const k of KINDS) for (const [id, o] of Object.entries(D[k])) if (o.del && o.u < old && k !== "sym" && k !== "ma") delete D[k][id];
   if (ch) saveLocal();
@@ -1273,7 +1296,7 @@ function alertDlg({ draw, price, edit, note }) {
     const p = d ? null : +$("#aP").value; if (!d && !(p > 0)) { toast("Enter a price"); return; }
     const part = pos ? $("#aL").value : undefined, g = d ? geomOf(d, part) : { a: flat(p) }; if (!g) { toast("A vertical line has no price level to alert on"); return; }
     const o = { ...a, id: a.id || uid(), sym: s.id, name: s.name, feeds: s.feeds, dec: n, draw: d ? d.id : undefined, part, price: p, g, cond: $("#aC").value, rep: $("#aR").value, note: $("#aN").value.trim(), sound: $("#aS").checked, push: $("#aX").checked, url: location.protocol === "https:" ? redirectUri() : undefined, fired: a.fired || 0, ord: a.ord || Date.now() };
-    unlock(); put("alert", armNow(o)); closeDlg(); drawAlerts(); redraw(); toast("Alert is on");
+    unlock(); put("alert", armNow(o)); closeDlg(); drawAlerts(); redraw(); toast(pocket().ok ? "Alert is on, also with the phone locked" : "Alert is on, but only while this app is open. Turn on pocket mode in the Alerts tab.", pocket().ok ? 3200 : 7000);
     if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => { });
   };
 }
@@ -1329,7 +1352,7 @@ function drawRing() {
 }
 
 /* ---------- cloud watcher ---------- */
-let wState = null, wErr = "", wT = 0, wVer = 0;
+let wState = null, wErr = "", wT = 0, wVer = 0, wTested = null;
 const wUrl = () => D.set.wUrl.trim().replace(/\/+$/, "");
 const watcherOn = () => !!(wUrl() && wState && !wErr);
 async function wcall(path, body) {
@@ -1344,19 +1367,19 @@ async function syncWatch() {
     const alerts = Object.values(D.alert).filter(a => a.del ? a.u > Date.now() - 30 * 864e5 : a.g);
     const setups = Object.values(D.setup).filter(a => !a.del || a.u > Date.now() - 30 * 864e5);
     const r = await wcall("/sync", { alerts, setups, push: { user: s.puUser, token: s.puToken, priority: s.puPrio, sound: s.puSound } });
-    wState = r.status || {}; wErr = ""; wVer = r.v || 1;
+    wState = r.status || {}; wErr = ""; wVer = r.v || 1; wTested = r.tested || null;
     for (const x of r.setups || []) { const a = D.setup[x.id]; if (!a || a.del || !(x.sig > (a.sig || 0))) continue; let m = {}; try { m = JSON.parse(x.last); } catch (e) { } a.sig = x.sig; a.last = m; put("setup", a); drawAlerts(); if (r.now - m.at < 12e4) ringText(m.title, m.text, a, [a.sym, a.tf]); }
     for (const x of r.state) { const a = D.alert[x.id]; if (!a || a.del || !(x.fired > (a.fired || 0) + 1000) || x.fired < a.armed || (a.rep === "once" && a.fired >= a.armed)) continue; if (a.rep === "every" && x.fired - (a.fired || 0) < 6e4) continue; markFired(a, x.fired, x.price); if (r.now - x.fired < 12e4) ringUp(a, x.price); }
   } catch (e) { wErr = e.message; }
-  drawWState(); drawSetupCard();
+  drawWState(); drawSetupCard(); drawPocket();
 }
 function queueWatch() { clearTimeout(wT); wT = setTimeout(syncWatch, 700); }
 setInterval(syncWatch, 45000);
 function wText() {
   if (!wUrl()) return "Not set up. Alerts work only while this app is open on some device.";
   if (wErr) return "Not connected: " + wErr; if (!wState) return "Connecting…";
-  if (!wState.last) return "Connected, but it has not run yet. If this stays for 3 minutes, check the cron trigger.";
-  return (Date.now() - wState.last > 24e4 ? "Connected, but the last check was " : "Working. Last check ") + ago(wState.last) + `, watching ${wState.alerts} price alert${wState.alerts === 1 ? "" : "s"}${wVer > 1 ? ` and ${wState.setups || 0} setup alert${wState.setups === 1 ? "" : "s"}` : ""}.` + (wVer < 2 ? "\nThe cloud code is an older version. For setup alerts, press Copy code, replace the code in your Worker and deploy it again." : "") + (wState.err ? "\nProblem: " + wState.err : "");
+  if (!wState.last) return "Connected, but it has not run yet. A new checker can take up to 15 minutes to start.";
+  return (Date.now() - wState.last > 24e4 ? "Connected, but the last check was " : "Working. Last check ") + ago(wState.last) + `, watching ${wState.alerts} price alert${wState.alerts === 1 ? "" : "s"}${wVer > 1 ? ` and ${wState.setups || 0} setup alert${wState.setups === 1 ? "" : "s"}` : ""}.` + (wVer < 2 ? "\nThe cloud code is an older version. For setup alerts, open pocket mode and use Copy code to update it." : "") + (wState.err ? "\nProblem: " + wState.err : "");
 }
 function drawWState() { const e = $("#wState"); if (e) e.textContent = wText(); }
 
@@ -1972,6 +1995,53 @@ async function backtestPdf(r, list, note, prog) {
   return p.blob();
 }
 
+/* ---------- pocket mode: the cloud keeps watching while the phone is locked ---------- */
+function pocket() {
+  const no = (t, wait) => ({ ok: false, wait, t });
+  if (!wUrl()) return no("Alerts ring only while this app is open on the screen. iPhone pauses it as soon as you lock the phone.");
+  if (!D.set.puUser || !D.set.puToken) return no("Your Pushover keys are missing, so your iPhone cannot ring.");
+  if (wErr) return no("The cloud checker is not answering: " + wErr);
+  if (!wState) return no("Connecting to the cloud checker…", true);
+  if (!wState.last) return no("Connected. Waiting for the first check; a new checker can take up to 15 minutes to start.", true);
+  if (Date.now() - wState.last > 24e4) return no("The cloud checker stopped: its last check was " + ago(wState.last) + ".");
+  return { ok: true, t: `Your alerts are being watched with the phone locked or the app closed. Last check ${ago(wState.last)}.` };
+}
+function pocketHtml() {
+  const p = pocket();
+  return `<div class="anv" id="pkCard" style="border-color:${p.ok ? "var(--up)" : p.wait ? "var(--line)" : "var(--dn)"}"><b style="color:${p.ok ? "var(--up)" : p.wait ? "var(--tx)" : "var(--dn)"}">${p.ok ? "Pocket mode is on" : p.wait ? "Pocket mode is starting" : "Pocket mode is off"}</b><div class="sm" style="margin:3px 0 9px">${esc(p.t)}</div><div class="bts"><button class="btn ${p.ok || p.wait ? "" : "p"}" data-pk="${p.ok ? "test" : "setup"}">${p.ok ? "Test with phone locked" : p.wait ? "Show setup" : wUrl() ? "Fix it" : "Turn on pocket mode"}</button></div></div>`;
+}
+function drawPocket() { const c = $("#pkCard"); if (c) c.outerHTML = pocketHtml(); const w = $("#pkState"); if (w) { const p = pocket(); w.textContent = p.t; w.style.color = p.ok ? "var(--up)" : ""; if ($("#pkTest")) $("#pkTest").disabled = !p.ok; } }
+document.addEventListener("click", e => { const b = e.target.closest("[data-pk]"); if (b) { pocketDlg(); if (b.dataset.pk === "test") $("#pkTest")?.scrollIntoView({ block: "center" }); } });
+function newKey() { if (!D.set.wKey) { D.set.wKey = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join(""); saveLocal(); } }
+function saveAddr(v) { // plain address, or the link copied from another device (address#key)
+  v = v.trim(); if (v && !/^https?:/.test(v)) v = "https://" + v; const [u, k] = v.split("#"); setOpt({ wUrl: u.replace(/\/+$/, ""), ...(k && k.length >= 32 ? { wKey: k } : {}) }); return D.set.wUrl;
+}
+function pocketDlg() {
+  newKey(); const s = D.set;
+  dlg("Pocket mode", `<p class="sm" style="margin:0 0 14px">iPhone stops every web app when the screen locks, so a small free program at Cloudflare watches your alerts instead, day and night, and rings your phone through Pushover. You set it up once. A PC is easier for step 2.</p>
+<div class="sec"><h3>1. Pushover keys</h3><div class="two"><label class="f"><span>User key</span><input id="kU" value="${esc(s.puUser)}" autocomplete="off"></label><label class="f"><span>API token</span><input id="kT" value="${esc(s.puToken)}" autocomplete="off"></label></div></div>
+<div class="sec"><h3>2. Put the checker online</h3><ol><li>On <b>github.com</b> create a new <b>public</b> repository named <code>charts-watcher-files</code> and upload the 3 files from <b>charts-watcher.zip</b> (unzip it first).</li><li>Paste the repository address here:<input class="in" id="kR" style="margin:6px 0" value="${esc(ls.get("sc.repo") || "")}" placeholder="https://github.com/yourname/charts-watcher-files" autocomplete="off"></li><li><button class="btn" id="kD" style="margin:2px 0 4px">Open Cloudflare deploy page</button><br>Sign in or create a free account, then press the deploy button there. It creates the database and the timer for you.</li></ol>
+<details><summary class="sm" style="cursor:pointer">Do it by hand instead, or update an older checker</summary><ol style="margin-top:8px"><li>In Cloudflare open <b>Workers &amp; Pages</b>, create a <b>Hello World</b> Worker and deploy it.</li><li>Press <b>Copy code</b> below. In the Worker choose <b>Edit code</b>, replace everything with it and <b>Deploy</b>. To update an older checker, only this step is needed.</li><li>Open <b>D1 SQL database</b> and create a database. In the Worker's <b>Bindings</b>, add it with the variable name <code>DB</code>.</li><li>In the Worker's <b>Settings</b>, add a <b>Cron trigger</b>: <code>* * * * *</code></li></ol><button class="btn" id="kC">Copy code</button></details></div>
+<div class="sec"><h3>3. Connect</h3><label class="f"><span>Worker address (ends with .workers.dev)</span><input id="kA" value="${esc(s.wUrl)}" placeholder="https://charts-watcher.yourname.workers.dev" autocomplete="off"></label><div class="bts"><button class="btn p" id="kG">Connect</button>${s.wUrl ? '<button class="btn" id="kL">Copy link for my other device</button>' : ""}</div><p class="st" id="pkState"></p></div>
+<div class="sec"><h3>4. Test it with the phone locked</h3><p>Press the button, lock your iPhone and put it in your pocket. It should ring within about a minute.</p><button class="btn p" id="pkTest">Start pocket test</button><p class="st" id="pkRes"></p><p class="sm" style="margin:8px 0 0">To hear it in silent mode, open the Pushover app's settings on your iPhone and turn on Critical Alerts for emergency priority.</p></div>`);
+  drawPocket();
+  const keys = () => { setOpt({ puUser: $("#kU").value.trim(), puToken: $("#kT").value.trim() }); queueWatch(); drawPocket(); }; $("#kU").onchange = $("#kT").onchange = keys;
+  $("#kR").onchange = e => ls.set("sc.repo", e.target.value.trim());
+  $("#kD").onclick = () => { const u = $("#kR").value.trim().replace(/\.git$|\/+$/g, ""); if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(u)) { toast("Paste your repository address first, for example https://github.com/yourname/charts-watcher-files", 5000); return; } ls.set("sc.repo", u); window.open("https://deploy.workers.cloudflare.com/?url=" + encodeURIComponent(u), "_blank", "noopener"); };
+  $("#kC").onclick = copyWatcher;
+  $("#kG").onclick = async () => { keys(); if (!$("#kA").value.trim()) { toast("Paste the Worker address first"); return; } $("#kA").value = saveAddr($("#kA").value); wState = null; wErr = ""; drawPocket(); await syncWatch(); if ($("#kA") && !$("#kL") && !wErr) pocketDlg(); };
+  if ($("#kL")) $("#kL").onclick = async () => { const l = wUrl() + "#" + D.set.wKey; try { await navigator.clipboard.writeText(l); toast("Link copied. Paste it as the Worker address on your other device. Keep it private.", 6000); } catch (e) { prompt("Copy this link", l); } };
+  $("#pkTest").onclick = async () => {
+    const say = t => { if ($("#pkRes")) $("#pkRes").textContent = t; }; say("Starting…"); let r; await syncWatch(); if (wErr) { say(wErr); return; }
+    try { r = await wcall("/test", { pocket: 1 }); } catch (e) { say(e.message); return; }
+    if (wVer < 3) { say("Sent straight away. Update the checker's code to test it with the phone locked."); return; }
+    say("Lock your iPhone now. It should ring within about a minute."); const t0 = r.now;
+    for (let i = 0; i < 12 && $("#pkRes"); i++) { await new Promise(z => setTimeout(z, 10000)); await syncWatch(); if (wTested && wTested.at > t0) { say(wTested.err ? "The checker ran, but the message failed: " + wTested.err : "The cloud sent it at " + new Date(wTested.at).toLocaleTimeString() + ". If your iPhone did not ring, check Pushover's sound and notification settings."); return; } }
+    say("Nothing was sent within 2 minutes. If the checker is new, wait 15 minutes and try again.");
+  };
+}
+async function copyWatcher() { newKey(); const code = $("#watcherSrc").textContent.replace("__" + "KEY__", D.set.wKey); try { await navigator.clipboard.writeText(code); toast("Code copied"); } catch (e) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); a.download = "watcher.js"; a.click(); toast("Copy was blocked, so it was saved as watcher.js"); } }
+
 /* ---------- setup alerts: all rules met ---------- */
 const suId = (id = S.id, tf = S.tf) => "su_" + id + "_" + tf;
 const suOn = () => { const a = D.setup[suId()]; return a && !a.del && a.on ? a : null; };
@@ -2011,16 +2081,13 @@ setInterval(checkSetups, 5000);
 function drawSetupCard() {
   const c = $("#suCard"); if (!c) return; const a = suOn(), s = sym(), warn = [];
   if (a) {
-    if (!D.set.puUser || !D.set.puToken) warn.push("Your Pushover keys are missing, so your iPhone will not ring. Add them in Settings.");
-    if (!wUrl()) warn.push("This works only while the app is open. To be alerted at the office with the app closed, set up the cloud checker in Settings.");
-    else if (wErr) warn.push("The cloud checker is not connected (" + wErr + "), so this works only while the app is open.");
-    else if (wVer === 1) warn.push("Your cloud code is an older version. In Settings press Copy code, replace the code in your Worker and deploy it again. Until then this works only while the app is open.");
-    else if (wState && !(Date.now() - wState.last < 24e4)) warn.push("The cloud checker has not run in the last few minutes. Check its cron trigger.");
+    const p = pocket(); if (!p.ok) warn.push(p.t);
+    else if (wVer < 2) warn.push("Your checker has older code that does not know setup alerts. Open pocket mode and use Copy code to update it.");
   }
   const cloud = a && !warn.length && wVer > 1;
   c.innerHTML = `<div style="display:flex;align-items:center;gap:9px"><span style="color:${a ? "var(--ac)" : "var(--mut)"}">${I.bell}</span><div style="flex:1;min-width:0"><b>${a ? "Setup alert is on" : "Alert me when all rules are met"}</b><div class="sm">${esc(s.name)} ${S.tf}, checked at every candle close${a ? `. ${suDesc(a)}` : ""}${cloud ? ". Works with the app closed" : ""}</div></div></div>
     ${warn.map(w => `<div class="sm" style="margin-top:7px;color:var(--ac)">${esc(w)}</div>`).join("")}${a && a.last ? `<div class="sm" style="margin-top:7px">Last: ${esc(a.last.title)}, ${ago(a.last.at)}</div>` : ""}
-    <div class="bts" style="margin-top:9px"><button class="btn ${a ? "" : "p"}" id="suTog">${a ? "Turn off" : "Turn on alert"}</button>${a ? '<button class="btn" id="suTest">Test alarm</button>' : ""}</div>`;
+    <div class="bts" style="margin-top:9px"><button class="btn ${a ? "" : "p"}" id="suTog">${a ? "Turn off" : "Turn on alert"}</button>${a ? '<button class="btn" id="suTest">Test alarm</button>' : ""}${warn.length ? '<button class="btn p" data-pk="setup">Pocket mode</button>' : ""}</div>`;
   $("#suTog").onclick = () => setSetup(!a);
   if (a) $("#suTest").onclick = async () => { unlock(); const t = `TEST: ${s.name} ${S.tf} setup alert`; ringText(t, "This is how a setup alert sounds. It is not a trade.", a); const e = await sendPush(t, "This is how a setup alert looks. It is not a trade.", a.url); if (e) toast(e, 6000); };
 }
@@ -2064,7 +2131,7 @@ $("#pane").addEventListener("click", e => {
 $("#pane").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches(".row[data-id]")) e.target.click(); });
 function drawAlerts() {
   drawTop(); if (tab !== "alerts") return; const U = live("setup"), L = live("alert").sort((a, b) => (b.on - a.on) || (b.fired - a.fired) || b.ord - a.ord);
-  $("#pane").innerHTML = `<button class="btn p w" id="newAl" style="margin-bottom:8px">New price alert</button>` + U.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-su="go" data-id="${a.id}"><div class="n">${esc(a.name)} ${a.tf} setup</div><small>All setup rules met. ${suDesc(a)}${a.last ? "<br>Last: " + esc(a.last.title.split(":")[0]) + ", " + ago(a.last.at) : ""}${a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-su="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-su="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") + (L.length ? L.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-al="go" data-id="${a.id}"><div class="n">${esc(a.name)}</div><small>${esc(what(a))}${a.note ? "<br>" + esc(a.note) : ""}${a.fired ? "<br>Triggered " + ago(a.fired) : a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-al="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-al="edit" data-id="${a.id}" title="Edit" aria-label="Edit">${I.edit}</button><button class="ic" data-al="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") : U.length ? "" : `<p class="sm" style="padding:8px">No alerts yet. Add a price alert here, or select a drawing and press Alert.</p>`);
+  $("#pane").innerHTML = `<button class="btn p w" id="newAl" style="margin-bottom:8px">New price alert</button>` + pocketHtml() + U.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-su="go" data-id="${a.id}"><div class="n">${esc(a.name)} ${a.tf} setup</div><small>All setup rules met. ${suDesc(a)}${a.last ? "<br>Last: " + esc(a.last.title.split(":")[0]) + ", " + ago(a.last.at) : ""}${a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-su="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-su="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") + (L.length ? L.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-al="go" data-id="${a.id}"><div class="n">${esc(a.name)}</div><small>${esc(what(a))}${a.note ? "<br>" + esc(a.note) : ""}${a.fired ? "<br>Triggered " + ago(a.fired) : a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-al="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-al="edit" data-id="${a.id}" title="Edit" aria-label="Edit">${I.edit}</button><button class="ic" data-al="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") : U.length ? "" : `<p class="sm" style="padding:8px">No alerts yet. Add a price alert here, or select a drawing and press Alert.</p>`);
   $("#newAl").onclick = () => alertDlg({});
 }
 function drawTop() {
@@ -2120,7 +2187,7 @@ function maDlg() {
 
 /* ---------- settings ---------- */
 function openSettings() {
-  if (!D.set.wKey) setOpt({ wKey: Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join("") });
+  newKey();
   const s = D.set, o = (v, l, c) => `<option value="${v}" ${String(v) === String(c) ? "selected" : ""}>${l}</option>`;
   dlg("Settings", `
 <div class="sec"><h3>Google Drive</h3><p>Keeps symbols, drawings, alerts, averages and these settings the same on every device. Saved as <code>${DFILE}</code> in your Drive.</p>
@@ -2130,10 +2197,7 @@ function openSettings() {
 <div class="sec"><h3>iPhone alerts (Pushover)</h3><div class="two"><label class="f"><span>User key</span><input id="pU" value="${esc(s.puUser)}" autocomplete="off"></label><label class="f"><span>API token</span><input id="pT" value="${esc(s.puToken)}" autocomplete="off"></label>
 <label class="f"><span>Priority</span><select id="pP">${o(2, "Emergency: repeats until you confirm", s.puPrio)}${o(1, "High", s.puPrio)}${o(0, "Normal", s.puPrio)}</select></label><label class="f"><span>Sound</span><select id="pS">${["persistent", "siren", "alien", "climb", "echo", "updown", "spacealarm", "pushover"].map(x => o(x, x, s.puSound)).join("")}</select></label></div>
 <div class="bts"><button class="btn" id="pGo">Send test to iPhone</button></div><p class="st" id="pState"></p></div>
-<div class="sec"><h3>Alerts when the app is closed</h3><p>A small free Cloudflare program checks your alerts about every 20 seconds, day and night, and sends the Pushover. Set it up once:</p>
-<ol><li>Sign up free at <b>cloudflare.com</b>. Open <b>Workers &amp; Pages</b>, create a <b>Hello World</b> Worker and deploy it.</li><li>Press <b>Copy code</b> below. In the Worker choose <b>Edit code</b>, replace everything with it and <b>Deploy</b>.</li><li>Open <b>D1 SQL database</b> and create a database (any name). In the Worker's <b>Bindings</b>, add it with the variable name <code>DB</code>.</li><li>In the Worker's <b>Settings</b>, add a <b>Cron trigger</b>: <code>* * * * *</code></li><li>Paste the Worker's address here and press Connect.</li></ol>
-<label class="f"><span>Worker address</span><input id="wU" value="${esc(s.wUrl)}" placeholder="https://charts-watcher.yourname.workers.dev" autocomplete="off"></label>
-<div class="bts"><button class="btn" id="wCopy">Copy code</button><button class="btn p" id="wGo">Connect</button><button class="btn" id="wTest">Test from cloud</button></div><p class="st" id="wState"></p></div>
+<div class="sec"><h3>Pocket mode</h3><p>Rings your iPhone even when it is locked or the app is closed.</p><button class="btn p" data-pk="setup">Open pocket mode</button><p class="st" id="wState"></p></div>
 <div class="sec"><h3>Alarm sound in this app</h3><div class="two"><label class="f"><span>Rings for</span><select id="rg">${o(30, "30 seconds", s.ring)}${o(60, "1 minute", s.ring)}${o(180, "3 minutes", s.ring)}${o(600, "10 minutes", s.ring)}</select></label></div><button class="btn" id="rT">Test sound (3 seconds)</button></div>
 <div class="sec"><h3>Chart</h3><div class="two"><label class="f"><span>Theme</span><select id="th">${o("dark", "Dark", s.theme)}${o("light", "Light", s.theme)}</select></label><label class="f"><span>Times shown in</span><select id="tz">${o("local", "My local time", s.tz)}${o("utc", "UTC", s.tz)}</select></label></div></div>
 <div class="sec"><h3>Price feed check</h3><p>Tests each price source from this device.</p><button class="btn" id="fc">Run check</button><p class="st" id="fState"></p></div>`);
@@ -2145,10 +2209,6 @@ function openSettings() {
   const savePu = () => { setOpt({ puUser: $("#pU").value.trim(), puToken: $("#pT").value.trim(), puPrio: +$("#pP").value, puSound: $("#pS").value }); queueWatch(); };
   ["#pU", "#pT", "#pP", "#pS"].forEach(i => on(i, "change", savePu));
   on("#pGo", "click", async () => { savePu(); $("#pState").textContent = "Sending…"; const r = await sendPush("Steadfast Charts test", "Your iPhone alerts are working."); if ($("#pState")) $("#pState").textContent = r || "Sent. It should ring on your iPhone now."; });
-  on("#wU", "change", e => { let v = e.target.value.trim(); if (v && !/^https?:/.test(v)) v = "https://" + v; e.target.value = v; setOpt({ wUrl: v }); });
-  on("#wCopy", "click", async () => { const code = $("#watcherSrc").textContent.replace("__" + "KEY__", D.set.wKey); try { await navigator.clipboard.writeText(code); toast("Code copied"); } catch (e) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); a.download = "watcher.js"; a.click(); toast("Copy was blocked, so it was saved as watcher.js"); } });
-  on("#wGo", "click", async () => { if (!wUrl()) { toast("Paste the Worker address first"); return; } $("#wState").textContent = "Connecting…"; await syncWatch(); });
-  on("#wTest", "click", async () => { savePu(); $("#wState").textContent = "Sending…"; await syncWatch(); if (wErr || !wUrl()) return; let t; try { await wcall("/test", {}); t = "Sent from the cloud. Check your iPhone."; } catch (e) { t = e.message; } if ($("#wState")) $("#wState").textContent = t; });
   on("#rg", "change", e => setOpt({ ring: +e.target.value })); on("#rT", "click", () => { unlock(); startSiren(3); });
   on("#th", "change", e => { setOpt({ theme: e.target.value }); theme(); }); on("#tz", "change", e => { setOpt({ tz: e.target.value }); setAll(); });
   on("#fc", "click", async () => {
