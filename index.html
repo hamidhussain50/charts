@@ -138,6 +138,7 @@ table.bt td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)
 table.bt th:nth-child(-n+3),table.bt td:nth-child(-n+3){text-align:left}
 table.bt tbody tr{cursor:pointer}table.cmp tbody tr{cursor:default}table.cmp th:nth-child(-n+3):not(:first-child),table.cmp td:nth-child(-n+3):not(:first-child){text-align:right}table.bt tbody tr:hover{background:var(--pan2)}
 @media(max-width:760px){.pdfr{grid-template-columns:1fr 1fr}.pdfr .f:first-child,.pdfr .btn{grid-column:1/-1}.kv.k3{grid-template-columns:1fr 1fr}.dlg.wide{width:100vw}}
+#ring .dlg>div>div{white-space:pre-line}
 #toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);z-index:70;background:var(--tx);color:var(--bg);padding:9px 15px;border-radius:9px;font-size:13.5px;max-width:92vw;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:1}
 @media(max-width:760px){
@@ -268,6 +269,92 @@ async function pushover(p, title, message, url) {
   if (url) { b.url = url; b.url_title = "Open chart"; }
   return fetch("https://api.pushover.net/1/messages.json", { method: "POST", body: new URLSearchParams(b) });
 }
+/* ---- setup rules ---- */
+const HTF = { "1m": "15m", "5m": "1h", "15m": "4h", "1h": "4h", "4h": "1d", "1d": "1w", "1w": null };
+function atrOf(b, n = 14) { let s = 0, k = 0; for (let i = Math.max(1, b.length - n); i < b.length; i++) { s += Math.max(b[i].h, b[i - 1].c) - Math.min(b[i].l, b[i - 1].c); k++; } return k ? s / k : 0; }
+function swingsOf(b, k = 2) {
+  const H = [], L = [];
+  for (let i = k; i < b.length - k; i++) {
+    let h = true, l = true;
+    for (let j = 1; j <= k; j++) { if (!(b[i].h > b[i - j].h && b[i].h >= b[i + j].h)) h = false; if (!(b[i].l < b[i - j].l && b[i].l <= b[i + j].l)) l = false; }
+    if (h) H.push({ i, p: b[i].h }); if (l) L.push({ i, p: b[i].l });
+  }
+  return { H, L };
+}
+function emaArr(b, n) { const o = []; let e = 0; b.forEach((x, i) => { e = i ? x.c * 2 / (n + 1) + e * (1 - 2 / (n + 1)) : x.c; o.push(e); }); return o; }
+const mir = x => ({ t: x.t, o: -x.o, h: -x.l, l: -x.h, c: -x.c, v: x.v });
+function biasOf(b) {
+  if (!b || b.length < 40) return { d: 0, why: "not enough candles" };
+  const { H, L } = swingsOf(b, 2), e8 = emaArr(b, 8), e33 = emaArr(b, 33), n = b.length - 1, h = H.slice(-2), l = L.slice(-2);
+  let d = 0, why = "";
+  if (h.length === 2 && l.length === 2) {
+    if (h[1].p > h[0].p && l[1].p > l[0].p) { d = 1; why = "higher highs and higher lows"; }
+    else if (h[1].p < h[0].p && l[1].p < l[0].p) { d = -1; why = "lower highs and lower lows"; }
+  }
+  if (H.length && b[n].c > H.at(-1).p) { d = 1; why = "closed above its last swing high"; }
+  else if (L.length && b[n].c < L.at(-1).p) { d = -1; why = "closed below its last swing low"; }
+  if (!d) { d = e8[n] > e33[n] ? 1 : -1; why = "mixed structure, EMA 8 " + (d > 0 ? "above" : "below") + " EMA 33"; }
+  return { d, why };
+}
+const PB = { cross: 8, away: 1, touch: .1, brk: .3, fresh: 4, far: 1.5, body: .25 }; // limits in candles or in ATR (average candle range)
+function evalLong(b, hd, R) {
+  const n = b.length, i = n - 1, e8 = emaArr(b, 8), e33 = emaArr(b, 33), atr = atrOf(b) || 1e-9, x = b[i], gap = e8[i] - e33[i];
+  const no = [[], [], [], [], []], ok = (r, c, why) => { if (!c) no[r].push(why); return c; };
+  // S1: trend
+  ok(0, gap > 0, "the EMAs point the other way"); ok(0, e33[i] > e33[i - 8], "EMA 33 is flat or turning");
+  // S2: clear of the last cross
+  let since = 0; while (since < 200 && i - since >= 0 && e8[i - since] > e33[i - since]) since++;
+  ok(1, since > PB.cross, since ? `crossed only ${since} candles ago` : "not crossed yet"); ok(1, gap >= .15 * atr, "the EMAs are too close");
+  // S5: price first moves away from EMA 33 in the trend, then comes back to it and holds
+  let away = -1; for (let k = i - 1; k > Math.max(0, i - 60); k--) if (b[k].c >= e33[k] + PB.away * atr) { away = k; break; }
+  let touch = -1; if (away >= 0) for (let k = away + 1; k <= i; k++) if (b[k].l <= e33[k] + PB.touch * atr) { touch = k; break; }
+  let thru = 0, deep = false; if (touch >= 0) for (let k = touch; k <= i; k++) if (b[k].c < e33[k]) { thru++; if (e33[k] - b[k].c > PB.brk * atr) deep = true; }
+  if (ok(4, away >= 0 && away > i - since, "price has not moved away from EMA 33 since the cross") && ok(4, touch >= 0, "price has not come back to EMA 33")) {
+    ok(4, i - touch <= PB.fresh, `price has been sitting at EMA 33 for ${i - touch} candles`); ok(4, thru < 2 && !deep, "a candle closed through EMA 33, so it did not hold");
+  }
+  // S3: a real rejection candle, close to EMA 33
+  const conf = k => { const q = b[k], rg = q.h - q.l, up = q.c > q.o && q.c > e33[k] && q.c > b[k - 1].c; return { up, real: up && (q.c - q.o >= PB.body * atr || (rg >= .5 * atr && Math.min(q.o, q.c) - q.l >= .5 * rg && q.h - q.c <= .25 * rg)) }; };
+  const cf = conf(i), dist = (x.c - e33[i]) / atr; ok(2, cf.up, "no confirming close yet");
+  if (cf.up) { ok(2, cf.real, "the candle is too small to be a rejection"); ok(2, dist <= PB.far, `the close is already ${dist.toFixed(1)} average candles away from EMA 33`); }
+  if (touch >= 0) for (let k = touch; k < i; k++) if (conf(k).real) { ok(2, false, "this pullback already gave its signal"); break; }
+  const out = { t: x.t, e33: e33[i], e8: e8[i], gap, atr, since, dist, no, rules: [!no[0].length, !no[1].length, !no[2].length, hd == null ? null : hd === 1, !no[4].length] };
+  out.ok = out.rules.every(r => r !== false);
+  if (touch >= 0) {
+    let lo = Infinity; for (let k = Math.max(0, touch - 1); k <= i; k++) lo = Math.min(lo, b[k].l);
+    out.entry = x.c; out.sl = lo - .1 * atr; out.risk = out.entry - out.sl; out.tp = out.entry + R * out.risk; out.R = R; out.touchT = b[touch].t; out.awayT = b[away].t;
+    if (!(out.risk > 0)) out.ok = false;
+  } else out.ok = false;
+  return out;
+}
+function flipR(o) { for (const k of ["e33", "e8", "entry", "sl", "tp"]) if (o[k] != null) o[k] = -o[k]; o.gap = -o.gap; return o; }
+function rulesAt(b, hd, R) {
+  const L = { ...evalLong(b, hd, R), dir: 1 }, S = { ...flipR(evalLong(b.map(mir), hd == null ? null : -hd, R)), dir: -1 };
+  return L.ok ? L : S.ok ? S : L.rules[0] ? L : S; // when nothing qualifies, show the side the EMAs point to
+}
+
+/* ---- setup alerts: all rules checked once, when a candle closes ---- */
+const lastClosed = (tf, now) => tf === "1w" ? mondayOf(now) - TFMS[tf] : Math.floor(now / TFMS[tf]) * TFMS[tf] - TFMS[tf];
+/* null = the closed candle has not arrived yet. ok = tell the person now. */
+async function setupSignal(a, now) {
+  const T = TFMS[a.tf], want = lastClosed(a.tf, now), H = HTF[a.tf]; let bars, feed, err;
+  for (const f of a.feeds) { try { bars = await fetchBars(f, a.tf, 300); feed = f; if (bars.length >= 120) break; } catch (e) { err = e; } }
+  if (!bars) throw err || new Error("no prices");
+  if (bars.length < 120) throw new Error("not enough candles");
+  const closed = bars.filter(b => b.t + T <= now); if (!closed.length || closed[closed.length - 1].t < want) return null;
+  let d = null;
+  if (H) {
+    const hb = await fetchBars(feed, H, 300);
+    if (a.dirm === "structure") d = biasOf(hb.filter(b => b.t + TFMS[H] <= now)).d;
+    else if (hb.length < 40) d = 0;
+    else { const x = emaArr(hb, 8), y = emaArr(hb, 33); d = Math.sign(x[x.length - 1] - y[y.length - 1]); }
+  }
+  const r = rulesAt(closed, d, a.R), price = bars[bars.length - 1].c, moved = r.ok ? (price - r.entry) * r.dir / r.risk : 0;
+  return { t: want, price, d, sig: r.ok ? r : null, ok: r.ok && moved > -1 && moved <= .5 && now - want - T <= Math.min(T, 9e5) };
+}
+function setupText(a, s) {
+  const g = s.sig, L = g.dir > 0, f = p => fmtP(p, a.dec), H = HTF[a.tf];
+  return { title: `${L ? "BUY" : "SELL"} ${a.name} ${a.tf}: all setup rules met`, text: `Entry near ${f(g.entry)} (market)\nStop loss ${f(g.sl)}\nTake profit ${f(g.tp)} (${g.R}R)\nPrice now ${f(s.price)}\nSkip it if price is ${L ? "above" : "below"} ${f(g.entry + g.dir * .5 * g.risk)}${H ? `\n${H} is ${s.d > 0 ? "bullish" : "bearish"}` : ""}` };
+}
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization,content-type", "Access-Control-Allow-Methods": "POST,OPTIONS", "Access-Control-Max-Age": "86400" };
 const reply = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...CORS, "Content-Type": "application/json" } });
@@ -275,6 +362,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function init(DB) {
   await DB.prepare("CREATE TABLE IF NOT EXISTS alerts(id TEXT PRIMARY KEY, j TEXT, u INTEGER, armed INTEGER, fired INTEGER DEFAULT 0, price REAL)").run();
   await DB.prepare("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)").run();
+  await DB.prepare("CREATE TABLE IF NOT EXISTS setups(id TEXT PRIMARY KEY, j TEXT, u INTEGER, chk INTEGER DEFAULT 0, sig INTEGER DEFAULT 0, last TEXT)").run();
 }
 const getMeta = async (DB, k) => { const r = await DB.prepare("SELECT v FROM meta WHERE k=?").bind(k).first(); return r ? JSON.parse(r.v) : null; };
 const setMeta = (DB, k, v) => DB.prepare("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(k, JSON.stringify(v)).run();
@@ -313,14 +401,44 @@ async function check(DB, errs) {
   }));
   return { symbols: groups.size, alerts: [...groups.values()].reduce((n, l) => n + l.length, 0) };
 }
+/* Claims a setup signal, so the app and the watcher send it only once. */
+async function signal(DB, a, sig, m) {
+  const old = await DB.prepare("SELECT sig,last FROM setups WHERE id=?").bind(a.id).first();
+  const c = await DB.prepare("UPDATE setups SET sig=?, last=? WHERE id=? AND sig<?").bind(sig, JSON.stringify(m), a.id, sig).run();
+  if (!c.meta.changes) return false;
+  if (a.push === false) return true;
+  const p = await getMeta(DB, "push");
+  if (!p || !p.user || !p.token) throw new Error("Pushover keys missing");
+  let r; try { r = await pushover(p, m.title, m.text, a.url); } catch (e) { r = { ok: false, status: 599 }; }
+  if (r.ok) return true;
+  if (r.status >= 500) { await DB.prepare("UPDATE setups SET sig=?, last=? WHERE id=? AND sig=?").bind(old.sig, old.last, a.id, sig).run(); const e = new Error("Pushover HTTP " + r.status); e.again = true; throw e; }
+  throw new Error("Pushover HTTP " + r.status);
+}
+/* Setup alerts: each is checked once per closed candle, two per pass to stay inside the free plan. */
+async function checkSetups(DB, errs) {
+  const { results } = await DB.prepare("SELECT * FROM setups").all(), now = Date.now();
+  const on = results.map(r => ({ ...JSON.parse(r.j), chk: r.chk || 0, sig0: r.sig || 0 })).filter(a => a.on && !a.del);
+  const due = on.map(a => ({ a, want: lastClosed(a.tf, now), T: TFMS[a.tf] })).filter(x => x.want > x.a.chk && x.want + x.T > x.a.armed && now - x.want - x.T > 2000).sort((x, y) => x.a.chk - y.a.chk).slice(0, 2);
+  for (const { a, want, T } of due) {
+    let done = true;
+    try {
+      const s = await setupSignal(a, now);
+      if (!s) done = now - want - T > 3e5;
+      else if (s.ok && s.t > a.sig0) await signal(DB, a, s.t, { ...setupText(a, s), at: Date.now() });
+    } catch (e) { errs.push(a.name + " " + a.tf + " setup: " + e.message); done = !e.again && /^Pushover/.test(e.message) || now - want - T > 6e5; }
+    if (done) await DB.prepare("UPDATE setups SET chk=? WHERE id=?").bind(want, a.id).run();
+  }
+  return on.length;
+}
 async function run(env) {
   await init(env.DB);
   let passes = 1;
   for (let i = 0; i < passes; i++) {
     if (i) await sleep(19000);
-    const errs = [], s = await check(env.DB, errs);
-    passes = s.symbols > 6 ? 1 : 3; // stay inside the free plan's 50 requests per run
-    await setMeta(env.DB, "status", { last: Date.now(), ...s, err: errs.slice(0, 4).join("; ") });
+    const errs = [], s = await check(env.DB, errs); let setups = 0;
+    try { setups = await checkSetups(env.DB, errs); } catch (e) { errs.push("setup alerts: " + e.message); }
+    passes = s.symbols > 6 ? 1 : setups && s.symbols > 3 ? 2 : 3; // stay inside the free plan's 50 requests per run
+    await setMeta(env.DB, "status", { last: Date.now(), ...s, setups, err: errs.slice(0, 4).join("; ") });
   }
 }
 export default {
@@ -338,8 +456,12 @@ export default {
         if (b.alerts && b.alerts.length) await env.DB.prepare(
           "INSERT INTO alerts(id,j,u,armed) SELECT json_extract(value,'$.id'), value, json_extract(value,'$.u'), json_extract(value,'$.armed') FROM json_each(?) WHERE true ON CONFLICT(id) DO UPDATE SET j=excluded.j,u=excluded.u,armed=excluded.armed WHERE excluded.u>alerts.u").bind(JSON.stringify(b.alerts)).run();
         await env.DB.prepare("DELETE FROM alerts WHERE json_extract(j,'$.del')=1 AND u<?").bind(Date.now() - 60 * 864e5).run();
+        if (b.setups && b.setups.length) await env.DB.prepare(
+          "INSERT INTO setups(id,j,u,sig) SELECT json_extract(value,'$.id'), value, json_extract(value,'$.u'), coalesce(json_extract(value,'$.sig'),0) FROM json_each(?) WHERE true ON CONFLICT(id) DO UPDATE SET j=excluded.j,u=excluded.u,sig=max(setups.sig,excluded.sig) WHERE excluded.u>setups.u").bind(JSON.stringify(b.setups)).run();
+        await env.DB.prepare("DELETE FROM setups WHERE json_extract(j,'$.del')=1 AND u<?").bind(Date.now() - 60 * 864e5).run();
+        const su = (await env.DB.prepare("SELECT id,sig,last FROM setups WHERE sig>0 AND last IS NOT NULL").all()).results;
         const { results } = await env.DB.prepare("SELECT id,fired,price FROM alerts WHERE fired>0").all();
-        return reply({ ok: true, now: Date.now(), state: results, status: await getMeta(env.DB, "status") });
+        return reply({ ok: true, v: 2, now: Date.now(), setups: su, state: results, status: await getMeta(env.DB, "status") });
       }
       if (path === "/fire") {
         const r = await env.DB.prepare("SELECT * FROM alerts WHERE id=?").bind(String(b.id)).first();
@@ -347,6 +469,11 @@ export default {
         const a = rowsToAlerts([r])[0];
         if (!alertLive(a, Date.now())) return reply({ ok: true, known: true, sent: false });
         return reply({ ok: true, known: true, sent: await fire(env.DB, a, +b.level, +b.price) });
+      }
+      if (path === "/signal") {
+        const r = await env.DB.prepare("SELECT * FROM setups WHERE id=?").bind(String(b.id)).first();
+        if (!r) return reply({ ok: true, known: false });
+        return reply({ ok: true, known: true, sent: await signal(env.DB, JSON.parse(r.j), +b.sig, { title: String(b.last.title).slice(0, 200), text: String(b.last.text).slice(0, 800), at: Date.now() }) });
       }
       if (path === "/test") {
         const p = await getMeta(env.DB, "push");
@@ -455,6 +582,92 @@ async function pushover(p, title, message, url) {
   if (url) { b.url = url; b.url_title = "Open chart"; }
   return fetch("https://api.pushover.net/1/messages.json", { method: "POST", body: new URLSearchParams(b) });
 }
+/* ---- setup rules ---- */
+const HTF = { "1m": "15m", "5m": "1h", "15m": "4h", "1h": "4h", "4h": "1d", "1d": "1w", "1w": null };
+function atrOf(b, n = 14) { let s = 0, k = 0; for (let i = Math.max(1, b.length - n); i < b.length; i++) { s += Math.max(b[i].h, b[i - 1].c) - Math.min(b[i].l, b[i - 1].c); k++; } return k ? s / k : 0; }
+function swingsOf(b, k = 2) {
+  const H = [], L = [];
+  for (let i = k; i < b.length - k; i++) {
+    let h = true, l = true;
+    for (let j = 1; j <= k; j++) { if (!(b[i].h > b[i - j].h && b[i].h >= b[i + j].h)) h = false; if (!(b[i].l < b[i - j].l && b[i].l <= b[i + j].l)) l = false; }
+    if (h) H.push({ i, p: b[i].h }); if (l) L.push({ i, p: b[i].l });
+  }
+  return { H, L };
+}
+function emaArr(b, n) { const o = []; let e = 0; b.forEach((x, i) => { e = i ? x.c * 2 / (n + 1) + e * (1 - 2 / (n + 1)) : x.c; o.push(e); }); return o; }
+const mir = x => ({ t: x.t, o: -x.o, h: -x.l, l: -x.h, c: -x.c, v: x.v });
+function biasOf(b) {
+  if (!b || b.length < 40) return { d: 0, why: "not enough candles" };
+  const { H, L } = swingsOf(b, 2), e8 = emaArr(b, 8), e33 = emaArr(b, 33), n = b.length - 1, h = H.slice(-2), l = L.slice(-2);
+  let d = 0, why = "";
+  if (h.length === 2 && l.length === 2) {
+    if (h[1].p > h[0].p && l[1].p > l[0].p) { d = 1; why = "higher highs and higher lows"; }
+    else if (h[1].p < h[0].p && l[1].p < l[0].p) { d = -1; why = "lower highs and lower lows"; }
+  }
+  if (H.length && b[n].c > H.at(-1).p) { d = 1; why = "closed above its last swing high"; }
+  else if (L.length && b[n].c < L.at(-1).p) { d = -1; why = "closed below its last swing low"; }
+  if (!d) { d = e8[n] > e33[n] ? 1 : -1; why = "mixed structure, EMA 8 " + (d > 0 ? "above" : "below") + " EMA 33"; }
+  return { d, why };
+}
+const PB = { cross: 8, away: 1, touch: .1, brk: .3, fresh: 4, far: 1.5, body: .25 }; // limits in candles or in ATR (average candle range)
+function evalLong(b, hd, R) {
+  const n = b.length, i = n - 1, e8 = emaArr(b, 8), e33 = emaArr(b, 33), atr = atrOf(b) || 1e-9, x = b[i], gap = e8[i] - e33[i];
+  const no = [[], [], [], [], []], ok = (r, c, why) => { if (!c) no[r].push(why); return c; };
+  // S1: trend
+  ok(0, gap > 0, "the EMAs point the other way"); ok(0, e33[i] > e33[i - 8], "EMA 33 is flat or turning");
+  // S2: clear of the last cross
+  let since = 0; while (since < 200 && i - since >= 0 && e8[i - since] > e33[i - since]) since++;
+  ok(1, since > PB.cross, since ? `crossed only ${since} candles ago` : "not crossed yet"); ok(1, gap >= .15 * atr, "the EMAs are too close");
+  // S5: price first moves away from EMA 33 in the trend, then comes back to it and holds
+  let away = -1; for (let k = i - 1; k > Math.max(0, i - 60); k--) if (b[k].c >= e33[k] + PB.away * atr) { away = k; break; }
+  let touch = -1; if (away >= 0) for (let k = away + 1; k <= i; k++) if (b[k].l <= e33[k] + PB.touch * atr) { touch = k; break; }
+  let thru = 0, deep = false; if (touch >= 0) for (let k = touch; k <= i; k++) if (b[k].c < e33[k]) { thru++; if (e33[k] - b[k].c > PB.brk * atr) deep = true; }
+  if (ok(4, away >= 0 && away > i - since, "price has not moved away from EMA 33 since the cross") && ok(4, touch >= 0, "price has not come back to EMA 33")) {
+    ok(4, i - touch <= PB.fresh, `price has been sitting at EMA 33 for ${i - touch} candles`); ok(4, thru < 2 && !deep, "a candle closed through EMA 33, so it did not hold");
+  }
+  // S3: a real rejection candle, close to EMA 33
+  const conf = k => { const q = b[k], rg = q.h - q.l, up = q.c > q.o && q.c > e33[k] && q.c > b[k - 1].c; return { up, real: up && (q.c - q.o >= PB.body * atr || (rg >= .5 * atr && Math.min(q.o, q.c) - q.l >= .5 * rg && q.h - q.c <= .25 * rg)) }; };
+  const cf = conf(i), dist = (x.c - e33[i]) / atr; ok(2, cf.up, "no confirming close yet");
+  if (cf.up) { ok(2, cf.real, "the candle is too small to be a rejection"); ok(2, dist <= PB.far, `the close is already ${dist.toFixed(1)} average candles away from EMA 33`); }
+  if (touch >= 0) for (let k = touch; k < i; k++) if (conf(k).real) { ok(2, false, "this pullback already gave its signal"); break; }
+  const out = { t: x.t, e33: e33[i], e8: e8[i], gap, atr, since, dist, no, rules: [!no[0].length, !no[1].length, !no[2].length, hd == null ? null : hd === 1, !no[4].length] };
+  out.ok = out.rules.every(r => r !== false);
+  if (touch >= 0) {
+    let lo = Infinity; for (let k = Math.max(0, touch - 1); k <= i; k++) lo = Math.min(lo, b[k].l);
+    out.entry = x.c; out.sl = lo - .1 * atr; out.risk = out.entry - out.sl; out.tp = out.entry + R * out.risk; out.R = R; out.touchT = b[touch].t; out.awayT = b[away].t;
+    if (!(out.risk > 0)) out.ok = false;
+  } else out.ok = false;
+  return out;
+}
+function flipR(o) { for (const k of ["e33", "e8", "entry", "sl", "tp"]) if (o[k] != null) o[k] = -o[k]; o.gap = -o.gap; return o; }
+function rulesAt(b, hd, R) {
+  const L = { ...evalLong(b, hd, R), dir: 1 }, S = { ...flipR(evalLong(b.map(mir), hd == null ? null : -hd, R)), dir: -1 };
+  return L.ok ? L : S.ok ? S : L.rules[0] ? L : S; // when nothing qualifies, show the side the EMAs point to
+}
+
+/* ---- setup alerts: all rules checked once, when a candle closes ---- */
+const lastClosed = (tf, now) => tf === "1w" ? mondayOf(now) - TFMS[tf] : Math.floor(now / TFMS[tf]) * TFMS[tf] - TFMS[tf];
+/* null = the closed candle has not arrived yet. ok = tell the person now. */
+async function setupSignal(a, now) {
+  const T = TFMS[a.tf], want = lastClosed(a.tf, now), H = HTF[a.tf]; let bars, feed, err;
+  for (const f of a.feeds) { try { bars = await fetchBars(f, a.tf, 300); feed = f; if (bars.length >= 120) break; } catch (e) { err = e; } }
+  if (!bars) throw err || new Error("no prices");
+  if (bars.length < 120) throw new Error("not enough candles");
+  const closed = bars.filter(b => b.t + T <= now); if (!closed.length || closed[closed.length - 1].t < want) return null;
+  let d = null;
+  if (H) {
+    const hb = await fetchBars(feed, H, 300);
+    if (a.dirm === "structure") d = biasOf(hb.filter(b => b.t + TFMS[H] <= now)).d;
+    else if (hb.length < 40) d = 0;
+    else { const x = emaArr(hb, 8), y = emaArr(hb, 33); d = Math.sign(x[x.length - 1] - y[y.length - 1]); }
+  }
+  const r = rulesAt(closed, d, a.R), price = bars[bars.length - 1].c, moved = r.ok ? (price - r.entry) * r.dir / r.risk : 0;
+  return { t: want, price, d, sig: r.ok ? r : null, ok: r.ok && moved > -1 && moved <= .5 && now - want - T <= Math.min(T, 9e5) };
+}
+function setupText(a, s) {
+  const g = s.sig, L = g.dir > 0, f = p => fmtP(p, a.dec), H = HTF[a.tf];
+  return { title: `${L ? "BUY" : "SELL"} ${a.name} ${a.tf}: all setup rules met`, text: `Entry near ${f(g.entry)} (market)\nStop loss ${f(g.sl)}\nTake profit ${f(g.tp)} (${g.R}R)\nPrice now ${f(s.price)}\nSkip it if price is ${L ? "above" : "below"} ${f(g.entry + g.dir * .5 * g.risk)}${H ? `\n${H} is ${s.d > 0 ? "bullish" : "bearish"}` : ""}` };
+}
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -481,8 +694,8 @@ const ago = t => { const s = Math.max(0, Date.now() - t) / 1000; return s < 90 ?
 /* ---------- saved data (this is what goes to Google Drive) ---------- */
 const DKEY = "sc.data";
 const DEF_SET = { theme: "dark", tz: "local", vol: true, puUser: "", puToken: "", puPrio: 2, puSound: "persistent", ring: 60, wUrl: "", wKey: "", push: true };
-let D = { v: 1, sym: {}, draw: {}, alert: {}, ma: {}, set: { ...DEF_SET }, setAt: 0 };
-const KINDS = ["sym", "draw", "alert", "ma"];
+let D = { v: 1, sym: {}, draw: {}, alert: {}, setup: {}, ma: {}, set: { ...DEF_SET }, setAt: 0 };
+const KINDS = ["sym", "draw", "alert", "setup", "ma"];
 function seed() {
   const s = (id, name, sub, feeds, ord) => D.sym[id] = { id, name, sub, feeds, ord, u: 1 };
   s("btc", "BTC", "Bitcoin / US dollar", [["bs", "BTCUSDT"], ["hl", "BTC"]], 1);
@@ -495,7 +708,7 @@ seed();
 try { const j = JSON.parse(ls.get(DKEY)); if (j && j.sym) { for (const k of KINDS) D[k] = { ...D[k], ...j[k] }; D.set = { ...DEF_SET, ...j.set }; D.setAt = j.setAt || 0; } } catch (e) { }
 const live = k => Object.values(D[k]).filter(x => !x.del).sort((a, b) => (a.ord || 0) - (b.ord || 0));
 const saveLocal = () => ls.set(DKEY, JSON.stringify(D));
-function put(kind, o) { o.u = Date.now(); D[kind][o.id] = o; saveLocal(); queueSync(); if (kind === "alert") queueWatch(); return o; }
+function put(kind, o) { o.u = Date.now(); D[kind][o.id] = o; saveLocal(); queueSync(); if (kind === "alert" || kind === "setup") queueWatch(); return o; }
 function drop(kind, id) { const o = D[kind][id]; if (o) put(kind, { id, sym: o.sym, del: 1, armed: o.armed || 0 }); }
 function setOpt(o) { Object.assign(D.set, o); D.setAt = Date.now(); saveLocal(); queueSync(); }
 function mergeRemote(r) {
@@ -1103,19 +1316,20 @@ function startSiren(sec) {
   siren = { nodes, m };
 }
 function stopSiren() { if (siren) { siren.nodes.forEach(o => { try { o.stop(); } catch (e) { } }); siren.m.disconnect(); siren = null; } }
-function ringUp(a, level) {
-  const t = alertTitle(a, level); rings.unshift({ t, note: a.note, at: Date.now() });
+function ringUp(a, level) { ringText(alertTitle(a, level), a.note, a); }
+function ringText(t, note, a, go) {
+  rings.unshift({ t, note, at: Date.now(), go });
   if (a.sound !== false) startSiren(+D.set.ring || 60);
-  try { if ("Notification" in window && Notification.permission === "granted") { const n = new Notification(t, { body: a.note || "", requireInteraction: true, tag: a.id }); n.onclick = () => { focus(); n.close(); }; } } catch (e) { }
+  try { if ("Notification" in window && Notification.permission === "granted") { const n = new Notification(t, { body: note || "", requireInteraction: true, tag: a.id }); n.onclick = () => { focus(); n.close(); }; } } catch (e) { }
   document.title = "🔔 " + t; drawRing();
 }
 function drawRing() {
-  $("#ringBox").innerHTML = rings.length ? `<div id="ring" role="alertdialog" aria-label="Alert"><div class="dlg"><div style="color:var(--ac);display:grid;place-items:center">${I.bell.replace("<svg", '<svg style="width:44px;height:44px"')}</div>${rings.slice(0, 5).map((r, i) => `<div class="${i ? "it" : ""}"><h2 style="${i ? "font-size:15px;margin:0" : ""}">${esc(r.t)}</h2>${r.note ? `<div>${esc(r.note)}</div>` : ""}<div class="sm">${new Date(r.at).toLocaleTimeString()}</div></div>`).join("")}<button class="btn p w" id="stop" style="margin-top:18px;padding:13px">Stop alarm</button></div></div>` : "";
-  if (rings.length) { $("#stop").onclick = () => { rings = []; stopSiren(); document.title = "Steadfast Charts"; drawRing(); }; $("#stop").focus(); }
+  $("#ringBox").innerHTML = rings.length ? `<div id="ring" role="alertdialog" aria-label="Alert"><div class="dlg"><div style="color:var(--ac);display:grid;place-items:center">${I.bell.replace("<svg", '<svg style="width:44px;height:44px"')}</div>${rings.slice(0, 5).map((r, i) => `<div class="${i ? "it" : ""}"><h2 style="${i ? "font-size:15px;margin:0" : ""}">${esc(r.t)}</h2>${r.note ? `<div>${esc(r.note)}</div>` : ""}<div class="sm">${new Date(r.at).toLocaleTimeString()}</div></div>`).join("")}<button class="btn p w" id="stop" style="margin-top:18px;padding:13px">${rings[0].go ? "Stop alarm and open chart" : "Stop alarm"}</button></div></div>` : "";
+  if (rings.length) { $("#stop").onclick = () => { const go = rings[0]?.go; rings = []; stopSiren(); document.title = "Steadfast Charts"; drawRing(); if (go && D.sym[go[0]] && !D.sym[go[0]].del) { ls.set("sc.strat", "rules"); tab = "an"; if (S.id !== go[0] || S.tf !== go[1]) { S.id = go[0]; S.tf = go[1]; load(); } drawSide(); analyze(); } }; $("#stop").focus(); }
 }
 
 /* ---------- cloud watcher ---------- */
-let wState = null, wErr = "", wT = 0;
+let wState = null, wErr = "", wT = 0, wVer = 0;
 const wUrl = () => D.set.wUrl.trim().replace(/\/+$/, "");
 const watcherOn = () => !!(wUrl() && wState && !wErr);
 async function wcall(path, body) {
@@ -1128,11 +1342,13 @@ async function syncWatch() {
   const s = D.set;
   try {
     const alerts = Object.values(D.alert).filter(a => a.del ? a.u > Date.now() - 30 * 864e5 : a.g);
-    const r = await wcall("/sync", { alerts, push: { user: s.puUser, token: s.puToken, priority: s.puPrio, sound: s.puSound } });
-    wState = r.status || {}; wErr = "";
+    const setups = Object.values(D.setup).filter(a => !a.del || a.u > Date.now() - 30 * 864e5);
+    const r = await wcall("/sync", { alerts, setups, push: { user: s.puUser, token: s.puToken, priority: s.puPrio, sound: s.puSound } });
+    wState = r.status || {}; wErr = ""; wVer = r.v || 1;
+    for (const x of r.setups || []) { const a = D.setup[x.id]; if (!a || a.del || !(x.sig > (a.sig || 0))) continue; let m = {}; try { m = JSON.parse(x.last); } catch (e) { } a.sig = x.sig; a.last = m; put("setup", a); drawAlerts(); if (r.now - m.at < 12e4) ringText(m.title, m.text, a, [a.sym, a.tf]); }
     for (const x of r.state) { const a = D.alert[x.id]; if (!a || a.del || !(x.fired > (a.fired || 0) + 1000) || x.fired < a.armed || (a.rep === "once" && a.fired >= a.armed)) continue; if (a.rep === "every" && x.fired - (a.fired || 0) < 6e4) continue; markFired(a, x.fired, x.price); if (r.now - x.fired < 12e4) ringUp(a, x.price); }
   } catch (e) { wErr = e.message; }
-  drawWState();
+  drawWState(); drawSetupCard();
 }
 function queueWatch() { clearTimeout(wT); wT = setTimeout(syncWatch, 700); }
 setInterval(syncWatch, 45000);
@@ -1140,28 +1356,19 @@ function wText() {
   if (!wUrl()) return "Not set up. Alerts work only while this app is open on some device.";
   if (wErr) return "Not connected: " + wErr; if (!wState) return "Connecting…";
   if (!wState.last) return "Connected, but it has not run yet. If this stays for 3 minutes, check the cron trigger.";
-  return (Date.now() - wState.last > 24e4 ? "Connected, but the last check was " : "Working. Last check ") + ago(wState.last) + `, watching ${wState.alerts} alert${wState.alerts === 1 ? "" : "s"}.` + (wState.err ? "\nProblem: " + wState.err : "");
+  return (Date.now() - wState.last > 24e4 ? "Connected, but the last check was " : "Working. Last check ") + ago(wState.last) + `, watching ${wState.alerts} price alert${wState.alerts === 1 ? "" : "s"}${wVer > 1 ? ` and ${wState.setups || 0} setup alert${wState.setups === 1 ? "" : "s"}` : ""}.` + (wVer < 2 ? "\nThe cloud code is an older version. For setup alerts, press Copy code, replace the code in your Worker and deploy it again." : "") + (wState.err ? "\nProblem: " + wState.err : "");
 }
 function drawWState() { const e = $("#wState"); if (e) e.textContent = wText(); }
 
 /* ---------- analysis: liquidity sweep + SMC ---------- */
 /* Works on the "short" side only; longs run the same code on a mirrored (negated) chart. */
-const HTF = { "1m": "15m", "5m": "1h", "15m": "4h", "1h": "4h", "4h": "1d", "1d": "1w", "1w": null };
+
 let AN = null, anBusy = false, anShow = true, anT = 0;
 const anCache = {};
 const anR = () => +(ls.get("sc.R") || 3);
-function atrOf(b, n = 14) { let s = 0, k = 0; for (let i = Math.max(1, b.length - n); i < b.length; i++) { s += Math.max(b[i].h, b[i - 1].c) - Math.min(b[i].l, b[i - 1].c); k++; } return k ? s / k : 0; }
-function swingsOf(b, k = 2) {
-  const H = [], L = [];
-  for (let i = k; i < b.length - k; i++) {
-    let h = true, l = true;
-    for (let j = 1; j <= k; j++) { if (!(b[i].h > b[i - j].h && b[i].h >= b[i + j].h)) h = false; if (!(b[i].l < b[i - j].l && b[i].l <= b[i + j].l)) l = false; }
-    if (h) H.push({ i, p: b[i].h }); if (l) L.push({ i, p: b[i].l });
-  }
-  return { H, L };
-}
-function emaArr(b, n) { const o = []; let e = 0; b.forEach((x, i) => { e = i ? x.c * 2 / (n + 1) + e * (1 - 2 / (n + 1)) : x.c; o.push(e); }); return o; }
-const mir = x => ({ t: x.t, o: -x.o, h: -x.l, l: -x.h, c: -x.c, v: x.v });
+
+
+
 const dirM = () => ls.get("sc.dirm") || "ema";
 function emaDir(b) {
   if (!b || b.length < 40) return { d: 0, why: "not enough candles" };
@@ -1171,20 +1378,7 @@ function emaDir(b) {
 /* Direction of the higher timeframe: by EMA 8/33 (like your rules) or by swing structure. */
 const htfDirOf = (b, m = dirM()) => m === "ema" ? emaDir(b) : biasOf(b);
 const DIR_SEG = H => H ? `<div style="display:flex;align-items:center;gap:8px;margin:4px 0 10px" class="sm">${H} direction by <span class="seg" id="dmSeg"><button data-m="ema" aria-pressed="${dirM() === "ema"}">EMA 8/33</button><button data-m="structure" aria-pressed="${dirM() !== "ema"}">Structure</button></span></div>` : "";
-function wireDir() { const g = $("#dmSeg"); if (g) g.onclick = e => { const b = e.target.closest("[data-m]"); if (!b) return; ls.set("sc.dirm", b.dataset.m); analyze(true); }; }
-function biasOf(b) {
-  if (!b || b.length < 40) return { d: 0, why: "not enough candles" };
-  const { H, L } = swingsOf(b, 2), e8 = emaArr(b, 8), e33 = emaArr(b, 33), n = b.length - 1, h = H.slice(-2), l = L.slice(-2);
-  let d = 0, why = "";
-  if (h.length === 2 && l.length === 2) {
-    if (h[1].p > h[0].p && l[1].p > l[0].p) { d = 1; why = "higher highs and higher lows"; }
-    else if (h[1].p < h[0].p && l[1].p < l[0].p) { d = -1; why = "lower highs and lower lows"; }
-  }
-  if (H.length && b[n].c > H.at(-1).p) { d = 1; why = "closed above its last swing high"; }
-  else if (L.length && b[n].c < L.at(-1).p) { d = -1; why = "closed below its last swing low"; }
-  if (!d) { d = e8[n] > e33[n] ? 1 : -1; why = "mixed structure, EMA 8 " + (d > 0 ? "above" : "below") + " EMA 33"; }
-  return { d, why };
-}
+function wireDir() { const g = $("#dmSeg"); if (g) g.onclick = e => { const b = e.target.closest("[data-m]"); if (!b) return; ls.set("sc.dirm", b.dataset.m); updSetup(); analyze(true); }; }
 /* Buy-side liquidity still resting above price just before bar i: swing highs, equal highs, previous day high, Asian session high */
 function poolsAt(b, sw, i, tf, atr) {
   const out = [], ok = (p, from) => { for (let j = from + 1; j < i; j++) if (b[j].h > p) return false; return true; };
@@ -1344,7 +1538,7 @@ function drawAn() {
   wireSeg(drawAn); wireDir();
   $("#anShow").onclick = () => { anShow = !anShow; drawAn(); redraw(); if (anShow && innerWidth < 760) { tab = null; drawSide(); } };
   $("#anRe").onclick = () => analyze();
-  P.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { ls.set("sc.R", b.dataset.r); analyze(true); });
+  P.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { ls.set("sc.R", b.dataset.r); updSetup(); analyze(true); });
   P.querySelectorAll("[data-wa]").forEach(b => b.onclick = () => alertDlg({ price: +b.dataset.wa, note: "Liquidity level: watch for a sweep" }));
   if ($("#anAl")) $("#anAl").onclick = () => alertDlg({ price: +st.entry.toFixed(n), note: `${st.dir > 0 ? "Long" : "Short"} entry. SL ${f(st.sl)}, TP ${f(st.tp)}` });
   if ($("#anPos")) $("#anPos").onclick = () => {
@@ -1358,41 +1552,6 @@ const stratR = () => (ls.get("sc.strat") || "rules") === "rules";
 const STRAT_SEG = (id = "stSeg") => `<div class="seg" id="${id}" style="display:flex;margin-bottom:10px"><button data-s="rules" aria-pressed="${stratR()}" style="flex:1">My setup rules</button><button data-s="sweep" aria-pressed="${!stratR()}" style="flex:1">Liquidity sweep</button></div>`;
 function wireSeg(then, id = "stSeg") { const g = $("#" + id); if (g) g.onclick = e => { const b = e.target.closest("[data-s]"); if (!b) return; ls.set("sc.strat", b.dataset.s); then(); redraw(); }; }
 /* Long side; shorts run on the mirrored chart. hd = higher timeframe direction (1, -1, 0) or null when there is none. */
-const PB = { cross: 8, away: 1, touch: .1, brk: .3, fresh: 4, far: 1.5, body: .25 }; // limits in candles or in ATR (average candle range)
-function evalLong(b, hd, R) {
-  const n = b.length, i = n - 1, e8 = emaArr(b, 8), e33 = emaArr(b, 33), atr = atrOf(b) || 1e-9, x = b[i], gap = e8[i] - e33[i];
-  const no = [[], [], [], [], []], ok = (r, c, why) => { if (!c) no[r].push(why); return c; };
-  // S1: trend
-  ok(0, gap > 0, "the EMAs point the other way"); ok(0, e33[i] > e33[i - 8], "EMA 33 is flat or turning");
-  // S2: clear of the last cross
-  let since = 0; while (since < 200 && i - since >= 0 && e8[i - since] > e33[i - since]) since++;
-  ok(1, since > PB.cross, since ? `crossed only ${since} candles ago` : "not crossed yet"); ok(1, gap >= .15 * atr, "the EMAs are too close");
-  // S5: price first moves away from EMA 33 in the trend, then comes back to it and holds
-  let away = -1; for (let k = i - 1; k > Math.max(0, i - 60); k--) if (b[k].c >= e33[k] + PB.away * atr) { away = k; break; }
-  let touch = -1; if (away >= 0) for (let k = away + 1; k <= i; k++) if (b[k].l <= e33[k] + PB.touch * atr) { touch = k; break; }
-  let thru = 0, deep = false; if (touch >= 0) for (let k = touch; k <= i; k++) if (b[k].c < e33[k]) { thru++; if (e33[k] - b[k].c > PB.brk * atr) deep = true; }
-  if (ok(4, away >= 0 && away > i - since, "price has not moved away from EMA 33 since the cross") && ok(4, touch >= 0, "price has not come back to EMA 33")) {
-    ok(4, i - touch <= PB.fresh, `price has been sitting at EMA 33 for ${i - touch} candles`); ok(4, thru < 2 && !deep, "a candle closed through EMA 33, so it did not hold");
-  }
-  // S3: a real rejection candle, close to EMA 33
-  const conf = k => { const q = b[k], rg = q.h - q.l, up = q.c > q.o && q.c > e33[k] && q.c > b[k - 1].c; return { up, real: up && (q.c - q.o >= PB.body * atr || (rg >= .5 * atr && Math.min(q.o, q.c) - q.l >= .5 * rg && q.h - q.c <= .25 * rg)) }; };
-  const cf = conf(i), dist = (x.c - e33[i]) / atr; ok(2, cf.up, "no confirming close yet");
-  if (cf.up) { ok(2, cf.real, "the candle is too small to be a rejection"); ok(2, dist <= PB.far, `the close is already ${dist.toFixed(1)} average candles away from EMA 33`); }
-  if (touch >= 0) for (let k = touch; k < i; k++) if (conf(k).real) { ok(2, false, "this pullback already gave its signal"); break; }
-  const out = { t: x.t, e33: e33[i], e8: e8[i], gap, atr, since, dist, no, rules: [!no[0].length, !no[1].length, !no[2].length, hd == null ? null : hd === 1, !no[4].length] };
-  out.ok = out.rules.every(r => r !== false);
-  if (touch >= 0) {
-    let lo = Infinity; for (let k = Math.max(0, touch - 1); k <= i; k++) lo = Math.min(lo, b[k].l);
-    out.entry = x.c; out.sl = lo - .1 * atr; out.risk = out.entry - out.sl; out.tp = out.entry + R * out.risk; out.R = R; out.touchT = b[touch].t; out.awayT = b[away].t;
-    if (!(out.risk > 0)) out.ok = false;
-  } else out.ok = false;
-  return out;
-}
-function flipR(o) { for (const k of ["e33", "e8", "entry", "sl", "tp"]) if (o[k] != null) o[k] = -o[k]; o.gap = -o.gap; return o; }
-function rulesAt(b, hd, R) {
-  const L = { ...evalLong(b, hd, R), dir: 1 }, S = { ...flipR(evalLong(b.map(mir), hd == null ? null : -hd, R)), dir: -1 };
-  return L.ok ? L : S.ok ? S : L.rules[0] ? L : S; // when nothing qualifies, show the side the EMAs point to
-}
 function rulesScan(b, live, hd, R) {
   const now = rulesAt(b, hd, R), res = { now, sig: now.ok ? now : null };
   if (res.sig && live) {
@@ -1441,13 +1600,13 @@ function drawRules(P, a) {
     ${l ? `<p class="sm">Last signal: ${l.dir > 0 ? "long" : "short"} at ${f(l.entry)}, ${l.ago} candle${l.ago > 1 ? "s" : ""} ago (${tl(l.t, tf)}). ${l.out === "target" ? "It reached its target." : l.out === "stopped" ? "It hit its stop." : "It is still running, so don't enter late."}</p>` : ""}
     <div class="bts"><button class="btn" id="rAl">Alert at EMA 33 (${f(x.e33)})</button></div>`;
   }
-  P.innerHTML = `<div class="an">${STRAT_SEG()}${h}<div class="bts" style="margin:12px 0 4px"><button class="btn" id="anShow">${anShow ? "Hide from chart" : "Show on chart"}</button>${r.sig ? `<button class="btn" id="anPos">Draw position</button>` : ""}<button class="btn" id="anRe">Refresh</button></div>
+  P.innerHTML = `<div class="an">${STRAT_SEG()}<div class="anv" id="suCard"></div>${h}<div class="bts" style="margin:12px 0 4px"><button class="btn" id="anShow">${anShow ? "Hide from chart" : "Show on chart"}</button>${r.sig ? `<button class="btn" id="anPos">Draw position</button>` : ""}<button class="btn" id="anRe">Refresh</button></div>
   <div style="display:flex;align-items:center;gap:8px;margin:10px 0" class="sm">Target <span class="seg">${[2, 3].map(v => `<button data-r="${v}" aria-pressed="${v === anR()}">${v}R</button>`).join("")}</span></div>
   <p class="sm">Checked on the last closed ${tf} candle, ${tl(a.at, "1m")}, ${FEEDN[sym().feeds[chartFi]?.[0]] || ""} prices. Not financial advice; check the levels in MT5 before you trade.</p></div>`;
-  wireSeg(drawAn); wireDir();
+  wireSeg(drawAn); wireDir(); drawSetupCard();
   $("#anShow").onclick = () => { anShow = !anShow; drawAn(); redraw(); if (anShow && innerWidth < 760) { tab = null; drawSide(); } };
   $("#anRe").onclick = () => analyze();
-  P.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { ls.set("sc.R", b.dataset.r); analyze(true); });
+  P.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { ls.set("sc.R", b.dataset.r); updSetup(); analyze(true); });
   if ($("#rAl")) $("#rAl").onclick = () => alertDlg({ price: +x.e33.toFixed(n), note: "Price at EMA 33: check your setup rules" });
   if ($("#anPos")) $("#anPos").onclick = () => {
     const s = r.sig, i = B.length - 1, q = p => +p.toFixed(n), d = { id: uid(), sym: S.id, type: s.dir > 0 ? "long" : "short", ...styleOf("long"), pts: [{ t: B[i].t, p: q(s.entry) }, { t: timeAt(i + 24), p: q(s.tp) }, { t: B[i].t, p: q(s.sl) }] };
@@ -1813,6 +1972,59 @@ async function backtestPdf(r, list, note, prog) {
   return p.blob();
 }
 
+/* ---------- setup alerts: all rules met ---------- */
+const suId = (id = S.id, tf = S.tf) => "su_" + id + "_" + tf;
+const suOn = () => { const a = D.setup[suId()]; return a && !a.del && a.on ? a : null; };
+const suDesc = a => `${HTF[a.tf] ? `${HTF[a.tf]} by ${a.dirm === "structure" ? "structure" : "EMA 8/33"}, ` : ""}${a.R}R target`;
+function setSetup(on) {
+  unlock(); const s = sym(), id = suId(), old = D.setup[id] || {};
+  if (on) put("setup", { id, sym: s.id, name: s.name, feeds: s.feeds, dec: dec(), tf: S.tf, dirm: dirM(), R: anR(), on: true, armed: Date.now(), sig: old.sig || 0, last: old.last, push: true, sound: true, ord: old.ord || Date.now(), url: location.protocol === "https:" ? redirectUri() : undefined });
+  else put("setup", { ...old, on: false });
+  if (on && "Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => { });
+  toast(on ? `Setup alert is on for ${s.name} ${S.tf}` : "Setup alert is off"); drawSetupCard(); drawAlerts();
+}
+function updSetup() { const a = suOn(); if (a && (a.dirm !== dirM() || a.R !== anR())) put("setup", { ...a, dirm: dirM(), R: anR() }); }
+const suSeen = {}, suWait = {}; let suBusy = false;
+async function checkSetups() {
+  if (!stateReady || suBusy) return; suBusy = true;
+  try {
+    for (const a of live("setup")) {
+      const now = Date.now(), T = TFMS[a.tf], want = lastClosed(a.tf, now), age = now - want - T;
+      if (!a.on || want + T <= a.armed || suSeen[a.id] >= want || age < 2500 || now < (suWait[a.id] || 0)) continue;
+      try {
+        const s = await setupSignal(a, now);
+        if (!s) { suWait[a.id] = now + 5000; if (age > 3e5) suSeen[a.id] = want; continue; }
+        suSeen[a.id] = want; const c = D.setup[a.id];
+        if (s.ok && c && c.on && !c.del && s.t > (c.sig || 0)) await fireSetup(c, s);
+      } catch (e) { suWait[a.id] = now + 15000; }
+    }
+  } finally { suBusy = false; }
+}
+async function fireSetup(a, s) {
+  const m = { ...setupText(a, s), at: Date.now() }; a.sig = s.t; a.last = m; put("setup", a); clearTimeout(wT); ringText(m.title, m.text, a, [a.sym, a.tf]); drawAlerts(); drawSetupCard();
+  let known = false;
+  if (watcherOn() && wVer > 1) try { known = (await wcall("/signal", { id: a.id, sig: s.t, last: m })).known; } catch (e) { }
+  queueWatch();
+  if (!known && a.push !== false) sendPush(m.title, m.text, a.url);
+}
+setInterval(checkSetups, 5000);
+function drawSetupCard() {
+  const c = $("#suCard"); if (!c) return; const a = suOn(), s = sym(), warn = [];
+  if (a) {
+    if (!D.set.puUser || !D.set.puToken) warn.push("Your Pushover keys are missing, so your iPhone will not ring. Add them in Settings.");
+    if (!wUrl()) warn.push("This works only while the app is open. To be alerted at the office with the app closed, set up the cloud checker in Settings.");
+    else if (wErr) warn.push("The cloud checker is not connected (" + wErr + "), so this works only while the app is open.");
+    else if (wVer === 1) warn.push("Your cloud code is an older version. In Settings press Copy code, replace the code in your Worker and deploy it again. Until then this works only while the app is open.");
+    else if (wState && !(Date.now() - wState.last < 24e4)) warn.push("The cloud checker has not run in the last few minutes. Check its cron trigger.");
+  }
+  const cloud = a && !warn.length && wVer > 1;
+  c.innerHTML = `<div style="display:flex;align-items:center;gap:9px"><span style="color:${a ? "var(--ac)" : "var(--mut)"}">${I.bell}</span><div style="flex:1;min-width:0"><b>${a ? "Setup alert is on" : "Alert me when all rules are met"}</b><div class="sm">${esc(s.name)} ${S.tf}, checked at every candle close${a ? `. ${suDesc(a)}` : ""}${cloud ? ". Works with the app closed" : ""}</div></div></div>
+    ${warn.map(w => `<div class="sm" style="margin-top:7px;color:var(--ac)">${esc(w)}</div>`).join("")}${a && a.last ? `<div class="sm" style="margin-top:7px">Last: ${esc(a.last.title)}, ${ago(a.last.at)}</div>` : ""}
+    <div class="bts" style="margin-top:9px"><button class="btn ${a ? "" : "p"}" id="suTog">${a ? "Turn off" : "Turn on alert"}</button>${a ? '<button class="btn" id="suTest">Test alarm</button>' : ""}</div>`;
+  $("#suTog").onclick = () => setSetup(!a);
+  if (a) $("#suTest").onclick = async () => { unlock(); const t = `TEST: ${s.name} ${S.tf} setup alert`; ringText(t, "This is how a setup alert sounds. It is not a trade.", a); const e = await sendPush(t, "This is how a setup alert looks. It is not a trade.", a.url); if (e) toast(e, 6000); };
+}
+
 /* ---------- side panel ---------- */
 let tab = innerWidth > 1100 ? "watch" : null;
 function showTab(t) { tab = tab === t ? null : t; drawSide(); }
@@ -1835,9 +2047,15 @@ $("#pane").addEventListener("click", e => {
   if (rm) {
     const id = rm.dataset.rm, s = D.sym[id], n = live("alert").filter(a => a.sym === id); if (live("sym").length < 2) { toast("Keep at least one symbol"); return; }
     dlg("Remove " + s.name + "?", `It leaves your watchlist${n.length ? ` and its ${n.length} alert${n.length > 1 ? "s are" : " is"} deleted` : ""}. Drawings are kept if you add it again.`, `<button class="btn" data-close>Cancel</button><button class="btn d" id="ok">Remove</button>`);
-    $("#ok").onclick = () => { n.forEach(a => drop("alert", a.id)); put("sym", { ...s, del: 1 }); closeDlg(); watchAll(); if (S.id === id) { S.id = live("sym")[0].id; load(); } drawSide(); drawTop(); }; return;
+    $("#ok").onclick = () => { n.forEach(a => drop("alert", a.id)); live("setup").filter(a => a.sym === id).forEach(a => drop("setup", a.id)); put("sym", { ...s, del: 1 }); closeDlg(); watchAll(); if (S.id === id) { S.id = live("sym")[0].id; load(); } drawSide(); drawTop(); }; return;
   }
   if (row && tab === "watch") { if (row.dataset.id !== S.id) { S.id = row.dataset.id; load(); } if (innerWidth < 760) { tab = null; drawSide(); } }
+  const u = e.target.closest("[data-su]");
+  if (u) {
+    const a = D.setup[u.dataset.id], k = u.dataset.su; if (!a) return;
+    if (k === "go") { tab = "an"; ls.set("sc.strat", "rules"); if (a.sym !== S.id || a.tf !== S.tf) { S.id = a.sym; S.tf = a.tf; load(); } drawSide(); return; }
+    if (k === "tog") put("setup", a.on ? { ...a, on: false } : { ...a, on: true, armed: Date.now() }); if (k === "del") drop("setup", a.id); drawAlerts(); return;
+  }
   const x = e.target.closest("[data-al]"); if (!x) return; const a = D.alert[x.dataset.id], k = x.dataset.al;
   if (k === "go") { if (a.sym !== S.id) { S.id = a.sym; load().then(() => a.draw && select(a.draw)); } else if (a.draw) select(a.draw); if (innerWidth < 760) { tab = null; drawSide(); } return; }
   if (k === "tog") { if (a.on) a.on = false; else armNow(a); put("alert", a); } if (k === "del") drop("alert", a.id); if (k === "edit") { alertDlg({ edit: a }); return; }
@@ -1845,12 +2063,12 @@ $("#pane").addEventListener("click", e => {
 });
 $("#pane").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches(".row[data-id]")) e.target.click(); });
 function drawAlerts() {
-  drawTop(); if (tab !== "alerts") return; const L = live("alert").sort((a, b) => (b.on - a.on) || (b.fired - a.fired) || b.ord - a.ord);
-  $("#pane").innerHTML = `<button class="btn p w" id="newAl" style="margin-bottom:8px">New price alert</button>` + (L.length ? L.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-al="go" data-id="${a.id}"><div class="n">${esc(a.name)}</div><small>${esc(what(a))}${a.note ? "<br>" + esc(a.note) : ""}${a.fired ? "<br>Triggered " + ago(a.fired) : a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-al="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-al="edit" data-id="${a.id}" title="Edit" aria-label="Edit">${I.edit}</button><button class="ic" data-al="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") : `<p class="sm" style="padding:8px">No alerts yet. Add a price alert here, or select a drawing and press Alert.</p>`);
+  drawTop(); if (tab !== "alerts") return; const U = live("setup"), L = live("alert").sort((a, b) => (b.on - a.on) || (b.fired - a.fired) || b.ord - a.ord);
+  $("#pane").innerHTML = `<button class="btn p w" id="newAl" style="margin-bottom:8px">New price alert</button>` + U.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-su="go" data-id="${a.id}"><div class="n">${esc(a.name)} ${a.tf} setup</div><small>All setup rules met. ${suDesc(a)}${a.last ? "<br>Last: " + esc(a.last.title.split(":")[0]) + ", " + ago(a.last.at) : ""}${a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-su="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-su="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") + (L.length ? L.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-al="go" data-id="${a.id}"><div class="n">${esc(a.name)}</div><small>${esc(what(a))}${a.note ? "<br>" + esc(a.note) : ""}${a.fired ? "<br>Triggered " + ago(a.fired) : a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-al="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-al="edit" data-id="${a.id}" title="Edit" aria-label="Edit">${I.edit}</button><button class="ic" data-al="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") : U.length ? "" : `<p class="sm" style="padding:8px">No alerts yet. Add a price alert here, or select a drawing and press Alert.</p>`);
   $("#newAl").onclick = () => alertDlg({});
 }
 function drawTop() {
-  const n = live("alert").filter(a => a.on).length;
+  const n = live("alert").concat(live("setup")).filter(a => a.on).length;
   $("#symBtn").innerHTML = esc(sym()?.name || "Symbols") + I.dn; $("#indBtn").innerHTML = I.ind + '<span class="lb">Averages</span>';
   $("#alBtn").innerHTML = I.bell + '<span class="lb">Alerts</span>' + (n ? `<span class="badge">${n}</span>` : ""); $("#setBtn").innerHTML = I.gear; $("#anBtn").innerHTML = I.an + '<span class="lb">Analysis</span>'; $("#btBtn").innerHTML = I.bt + '<span class="lb">Backtest</span>';
   $("#tfs").innerHTML = TFS.map(t => `<button data-tf="${t}" aria-pressed="${t === S.tf}">${t}</button>`).join("");
