@@ -691,7 +691,7 @@ function setupText(a, s) {
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
-const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } }, del: k => { try { localStorage.removeItem(k); } catch (e) { } } };
+const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }, del: k => { try { localStorage.removeItem(k); } catch (e) { } } };
 const svg = p => `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
 const I = {
   cur: svg('<path d="M5 3l6 17 2.5-6.500L20 11z"/>'), trend: svg('<path d="M6 18L18 6"/><circle cx="4.500" cy="19.500" r="1.800"/><circle cx="19.500" cy="4.500" r="1.800"/>'),
@@ -725,10 +725,26 @@ function seed() {
 seed();
 try { const j = JSON.parse(ls.get(DKEY)); if (j && j.sym) { for (const k of KINDS) D[k] = { ...D[k], ...j[k] }; D.set = { ...DEF_SET, ...j.set }; D.setAt = j.setAt || 0; } } catch (e) { }
 const live = k => Object.values(D[k]).filter(x => !x.del).sort((a, b) => (a.ord || 0) - (b.ord || 0));
-const saveLocal = () => ls.set(DKEY, JSON.stringify(D));
+/* Another tab may have saved since this one last read: take over whatever is newer there. */
+function absorb() {
+  let j; try { j = JSON.parse(ls.get(DKEY)); } catch (e) { } if (!j || !j.sym) return false;
+  let ch = false; const old = Date.now() - 90 * 864e5;
+  for (const k of KINDS) for (const [id, o] of Object.entries(j[k] || {})) if (o && o.id === id && (o.u || 0) > (D[k][id]?.u || 0) && !(o.del && !D[k][id] && o.u < old)) { D[k][id] = o; ch = true; }
+  if (j.set && ((j.setAt || 0) > D.setAt || (!D.set.wKey && j.set.wKey && (j.setAt || 0) === D.setAt))) { D.set = { ...DEF_SET, ...j.set }; D.setAt = j.setAt || 0; ch = true; }
+  return ch;
+}
+let saveErr = false, saveWarned = 0;
+const SAVE_MSG = "Not saved: this browser's storage is full or blocked. Your latest changes will be lost when you close the app, unless they reach Google Drive.";
+function saveLocal() {
+  if (absorb()) setTimeout(refreshAll);
+  const was = saveErr; saveErr = !ls.set(DKEY, JSON.stringify(D));
+  if (saveErr && Date.now() - saveWarned > 15000) { saveWarned = Date.now(); setTimeout(() => toast(SAVE_MSG, 8000)); } // after any "done" message of the same click
+  if (saveErr !== was) drawSync();
+}
+addEventListener("storage", e => { if (e.key === DKEY && absorb()) refreshAll(); });
 function put(kind, o) { o.u = Date.now(); D[kind][o.id] = o; saveLocal(); queueSync(); if (kind === "alert" || kind === "setup") queueWatch(); return o; }
 function drop(kind, id) { const o = D[kind][id]; if (o) put(kind, { id, sym: o.sym, del: 1, armed: o.armed || 0 }); }
-function setOpt(o) { Object.assign(D.set, o); D.setAt = Date.now(); saveLocal(); queueSync(); }
+function setOpt(o) { absorb(); Object.assign(D.set, o); D.setAt = Date.now(); saveLocal(); queueSync(); }
 function mergeRemote(r) {
   if (!r || typeof r !== "object") return false; let ch = false;
   for (const k of KINDS) for (const [id, o] of Object.entries(r[k] || {})) if (o && o.id === id && (o.u || 0) > (D[k][id]?.u || 0)) { D[k][id] = o; ch = true; }
@@ -810,6 +826,7 @@ async function sync(manual) {
 }
 function queueSync() { clearTimeout(syncT); syncT = setTimeout(sync, 2500); }
 function syncText() {
+  if (saveErr) return ["bad", "Not saved", SAVE_MSG];
   if (!clientId()) return ["", "Drive off", "Not set up yet."];
   if (syncing) return ["busy", "Syncing", "Syncing…"];
   if (syncErr) return ["bad", "Sync error", "Last sync failed: " + syncErr];
@@ -1143,8 +1160,8 @@ const styleOf = t => { let s = {}; try { s = JSON.parse(ls.get("sc.style") || "{
 function keepStyle(d) { let s = {}; try { s = JSON.parse(ls.get("sc.style") || "{}"); } catch (e) { } s[d.type] = { col: d.col, w: d.w, dash: d.dash, ext: d.ext }; ls.set("sc.style", JSON.stringify(s)); }
 const clone = o => JSON.parse(JSON.stringify(o));
 function commit(d, before) { undo.push([d.id, before ? clone(before) : null]); if (undo.length > 60) undo.shift(); put("draw", d); moveAlerts(d); drawTools(); redraw(); }
-function delDraw(id) { const d = D.draw[id]; if (!d || d.del) return; undo.push([id, clone(d)]); drop("draw", id); let n = 0; for (const a of live("alert")) if (a.draw === id) { drop("alert", a.id); n++; } select(null); if (n) { toast("Drawing and its alert removed"); drawAlerts(); } drawTools(); redraw(); }
-function doUndo() { const u = undo.pop(); if (!u) return; const [id, was] = u; if (was) { put("draw", was); moveAlerts(was); } else { drop("draw", id); for (const a of live("alert")) if (a.draw === id) drop("alert", a.id); drawAlerts(); } if (sel === id && !was) select(null); drawTools(); drawSel(); redraw(); }
+function delDraw(id) { const d = D.draw[id]; if (!d || d.del) return; const als = live("alert").filter(a => a.draw === id), n = als.length; undo.push([id, clone(d), clone(als)]); drop("draw", id); for (const a of als) drop("alert", a.id); select(null); if (n) { toast("Drawing and its alert removed"); drawAlerts(); } drawTools(); redraw(); }
+function doUndo() { const u = undo.pop(); if (!u) return; const [id, was, als] = u; if (was) { put("draw", was); if (als?.length) { for (const a of als) put("alert", a.on ? armNow(a) : a); drawAlerts(); toast("Drawing and its alert are back"); } moveAlerts(was); } else { drop("draw", id); for (const a of live("alert")) if (a.draw === id) drop("alert", a.id); drawAlerts(); } if (sel === id && !was) select(null); drawTools(); drawSel(); redraw(); }
 function select(id) { sel = id; drawSel(); redraw(); }
 async function finish() {
   const d = making; making = null;
@@ -1813,7 +1830,7 @@ async function startBT() {
     const H = HTF[tf]; let bias = () => 0, hNote = "";
     if (H && (o.rules || o.strat === "rules")) {
       st(`Loading ${H} candles for the bias…`);
-      try { const hb = btData?.k === ck && btData.hb || await fetchRange(s.feeds[got.fi], H, o.start - 320 * TFMS[H], o.end); if (my === btRun) btData = { k: ck, got, hb }; bias = htfBias(hb, H, o.dirm); } catch (e) { hNote = `Could not load ${H} candles, so the bias check was skipped.`; }
+      try { const hb = btData?.k === ck && btData.hb || await fetchRange(s.feeds[got.fi], H, o.start - 320 * TFMS[H], o.end); if (hb.length < 40) throw new Error("not enough candles"); if (my === btRun) btData = { k: ck, got, hb }; bias = htfBias(hb, H, o.dirm); } catch (e) { o.h4 = false; hNote = `Could not load enough ${H} candles, so this test ran without the ${H} direction.`; } // h4 off, or the rules would block every trade
     }
     if (my !== btRun) return;
     const t0 = performance.now();
@@ -1844,11 +1861,11 @@ function showBT() {
     const inl = r.trades.filter(t => t.h4d === t.dir), agn = r.trades.filter(t => t.h4d === -t.dir), un = r.trades.filter(t => !t.h4d);
     cmp += tbl(`These trades, split by the ${H4} (${o.dirm === "ema" ? "EMA 8/33" : "structure"})`, [["In line with " + H4, inl], ["Against " + H4, agn], [H4 + " unclear", un]].filter((q, i) => i < 2 || q[1].length).map(([m, q]) => row(m, q, sum(q), null, false)));
   }
-  $("#bRes").innerHTML = `<div class="anv" style="border-color:${net >= 0 ? "var(--up)" : "var(--dn)"}"><span class="sm">${esc(r.name)} · ${r.tf} · ${o.from} to ${o.to} · ${o.R}R target · ${o.risk}% risk · ${o.strat === "rules" ? "my setup rules" : "liquidity sweep" + (o.rules ? " + filters" : "")}${HTF[r.tf] && o.rules ? (o.h4 ? ` · with ${HTF[r.tf]} direction by ${o.dirm === "ema" ? "EMA 8/33" : "structure"}` : ` · without ${HTF[r.tf]} direction`) : ""}${o.oneDay ? " · 1 trade/day" : ""}</span><h3 class="${net >= 0 ? "up" : "dn"}" style="font-size:22px">${net >= 0 ? "+" : ""}${money(net)} (${net >= 0 ? "+" : ""}${(net / o.bal * 100).toFixed(1)}%)</h3><div class="sm">Balance ${money(o.bal)} → ${money(r.bal)}, ${o.cost ? `after a spread of ${o.cost}` : "<b>without any trading costs</b>"}</div></div>
+  $("#bRes").innerHTML = `<div class="anv" style="border-color:${net >= 0 ? "var(--up)" : "var(--dn)"}"><span class="sm">${esc(r.name)} · ${r.tf} · ${o.from} to ${o.to} · ${o.R}R target · ${o.risk}% risk · ${o.strat === "rules" ? "my setup rules" : "liquidity sweep" + (o.rules ? " + filters" : "")}${HTF[r.tf] && o.rules ? (o.h4 ? ` · with ${HTF[r.tf]} direction by ${o.dirm === "ema" ? "EMA 8/33" : "structure"}` : ` · without ${HTF[r.tf]} direction`) : ""}${o.oneDay ? " · 1 trade/day" : ""}</span><h3 class="${net >= 0 ? "up" : "dn"}" style="font-size:22px">${net >= 0 ? "+" : ""}${money(net)} (${net >= 0 ? "+" : ""}${(net / o.bal * 100).toFixed(1)}%)</h3><div class="sm">Balance ${money(o.bal)} → ${money(r.bal)}, ${o.cost ? `after a spread of ${o.cost}` : "<b>without any trading costs</b>"}</div>${r.hNote ? `<div class="sm" style="margin-top:7px;color:var(--ac)">${esc(r.hNote)}</div>` : ""}</div>
   ${cmp}<div class="kv k3">${box("Trades", r.trades.length)}${box("Wins", w.length, "up")}${box("Losses", l.length, "dn")}${box("Win rate", T.length ? (w.length / T.length * 100).toFixed(1) + "%" : "–")}${box("Win rate to break even", need)}${box("R before costs", (grossR >= 0 ? "+" : "") + grossR.toFixed(1) + "R")}${box("Cost of spread", "-" + (grossR - netR).toFixed(1) + "R", "dn")}${box("Spread that wipes out profit", r.trades.length ? (be ? be.toPrecision(3) : "already a loss") : "–")}${box("Net R", (netR >= 0 ? "+" : "") + netR.toFixed(1) + "R", netR >= 0 ? "up" : "dn")}${box("Profit factor", gl > 0 ? (gw / gl).toFixed(2) : w.length ? "∞" : "–")}${box("Avg per trade", r.trades.length ? (netR / r.trades.length).toFixed(2) + "R" : "–")}${box("Max drawdown", (r.dd * 100).toFixed(1) + "%", "dn")}${box("Longest losing run", worst)}${box("Longs", side(1))}${box("Shorts", side(-1))}${(o.strat === "rules" && !o.h4 ? "" : box(o.strat === "rules" ? "Blocked by " + (HTF[r.tf] || "") + " only" : "Skipped by filters", r.skipped))}${o.strat === "rules" ? "" : box("Orders not filled", r.unfilled)}${box("Gross win / loss", money(gw) + " / " + money(-gl))}${box("Still open at end", r.trades.length - T.length)}</div>
   <canvas id="bEq" style="width:100%;height:150px;display:block;margin:6px 0 12px"></canvas>
   ${r.trades.length ? `<div style="display:flex;align-items:center;justify-content:space-between"><h4 style="margin:0">Trades</h4><button class="btn" id="bCsv">Export CSV</button></div><div class="pdfr"><label class="f"><span>Charts of</span><select id="pF"><option value="all">All trades</option><option value="loss">Losses only</option><option value="win">Wins only</option><option value="long">Longs only</option><option value="short">Shorts only</option></select></label><label class="f"><span>From trade #</span><input id="pA" type="number" min="1" max="${r.trades.length}" value="1"></label><label class="f"><span>To trade #</span><input id="pB" type="number" min="1" max="${r.trades.length}" value="${r.trades.length}"></label><button class="btn p" id="pGo2">Export PDF</button></div><p class="sm" id="pSt" style="margin:6px 0 0"></p><div style="overflow:auto;max-height:340px;margin-top:8px"><table class="bt"><thead><tr><th>#</th><th>Entry time</th><th>Side</th><th>Entry</th><th>SL</th><th>TP</th><th>Exit</th><th>Result</th><th>P&amp;L</th></tr></thead><tbody>${r.trades.map((t, i) => `<tr data-i="${i}"><td>${i + 1}</td><td>${new Date(t.inAt || t.inT).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "2-digit", ...(TFMS[r.tf] < 864e5 ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}), ...(D.set.tz === "utc" ? { timeZone: "UTC" } : {}) })}</td><td class="${t.dir > 0 ? "up" : "dn"}">${t.dir > 0 ? "Long" : "Short"}</td><td>${f(t.entry)}</td><td>${f(t.sl)}</td><td>${f(t.tp)}</td><td>${f(t.out)}</td><td class="${t.r > 0 ? "up" : "dn"}">${t.res === "open" ? "open " : ""}${t.r >= 0 ? "+" : ""}${t.r.toFixed(2)}R</td><td class="${t.pnl >= 0 ? "up" : "dn"}">${money(t.pnl)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sm">No trades in this range. ${r.skipped ? `${r.skipped} signal${r.skipped > 1 ? "s were" : " was"} skipped by the ${HTF[r.tf] || ""} direction or filters.` : ""}</p>`}
-  <p class="sm" style="margin-top:12px">${r.feed} candles.${late ? ` <b>Data only starts ${tl(r.firstIn, "1d")}</b>, so the test covers less than the range you picked.` : ""} ${r.hNote} Orders fill at the limit price. If one candle touches both the stop and the target, it counts as a loss. Your spread is charged on every trade; swap and slippage are not included. Trades still open at the end are closed at the last price. Click a trade to see it on the chart.</p>`;
+  <p class="sm" style="margin-top:12px">${r.feed} candles.${late ? ` <b>Data only starts ${tl(r.firstIn, "1d")}</b>, so the test covers less than the range you picked.` : ""} Orders fill at the limit price. If one candle touches both the stop and the target, it counts as a loss. Your spread is charged on every trade; swap and slippage are not included. Trades still open at the end are closed at the last price. Click a trade to see it on the chart.</p>`;
   const c = $("#bEq"), ctx = c.getContext("2d"), dpr = devicePixelRatio || 1, W = c.clientWidth, Hh = c.clientHeight; c.width = W * dpr; c.height = Hh * dpr; ctx.scale(dpr, dpr);
   const pts = r.eq.concat([{ t: o.end, v: r.bal }]), lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v)), sp = hi - lo || 1, x = t => (t - o.start) / (o.end - o.start) * (W - 8) + 4, y = v => Hh - 18 - (v - lo) / sp * (Hh - 34);
   ctx.strokeStyle = css("--line"); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(0, y(o.bal)); ctx.lineTo(W, y(o.bal)); ctx.stroke(); ctx.setLineDash([]);
@@ -2012,7 +2029,7 @@ function pocketHtml() {
 }
 function drawPocket() { const c = $("#pkCard"); if (c) c.outerHTML = pocketHtml(); const w = $("#pkState"); if (w) { const p = pocket(); w.textContent = p.t; w.style.color = p.ok ? "var(--up)" : ""; if ($("#pkTest")) $("#pkTest").disabled = !p.ok; } }
 document.addEventListener("click", e => { const b = e.target.closest("[data-pk]"); if (b) { pocketDlg(); if (b.dataset.pk === "test") $("#pkTest")?.scrollIntoView({ block: "center" }); } });
-function newKey() { if (!D.set.wKey) { D.set.wKey = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join(""); saveLocal(); } }
+function newKey() { absorb(); if (!D.set.wKey) { D.set.wKey = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, "0")).join(""); saveLocal(); } }
 function saveAddr(v) { // plain address, or the link copied from another device (address#key)
   v = v.trim(); if (v && !/^https?:/.test(v)) v = "https://" + v; const [u, k] = v.split("#"); setOpt({ wUrl: u.replace(/\/+$/, ""), ...(k && k.length >= 32 ? { wKey: k } : {}) }); return D.set.wUrl;
 }
@@ -2142,7 +2159,7 @@ function drawTop() {
   const tb = $("#tfs"), ab = tb.querySelector("[aria-pressed=true]"); if (ab) tb.scrollLeft = ab.offsetLeft - tb.offsetLeft - tb.clientWidth / 2 + 16;
 }
 $("#tfs").onclick = e => { const t = e.target.dataset.tf; if (t && t !== S.tf) { S.tf = t; load(); } };
-$("#symBtn").onclick = () => showTab("watch"); $("#alBtn").onclick = () => showTab("alerts"); $("#btBtn").onclick = btDlg; $("#anBtn").onclick = () => { if (tab === "an") analyze(); else showTab("an"); }; $("#indBtn").onclick = maDlg; $("#setBtn").onclick = openSettings; $("#sync").onclick = () => clientId() ? sync(true) : openSettings(); $("#sound").onclick = unlock;
+$("#symBtn").onclick = () => showTab("watch"); $("#alBtn").onclick = () => showTab("alerts"); $("#btBtn").onclick = btDlg; $("#anBtn").onclick = () => { if (tab === "an") analyze(); else showTab("an"); }; $("#indBtn").onclick = maDlg; $("#setBtn").onclick = openSettings; $("#sync").onclick = () => { if (saveErr) { saveLocal(); if (saveErr) toast(SAVE_MSG, 8000); } return clientId() ? sync(true) : openSettings(); }; $("#sound").onclick = unlock;
 
 /* ---------- add symbol ---------- */
 let CAT = null;
