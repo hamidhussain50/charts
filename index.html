@@ -1167,7 +1167,22 @@ function paintPos(c, d, q) {
   tag(`Stop ${fmtP(i.s, n)}  -${fmtP(i.rk, n)} (${(i.rk / i.e * 100).toFixed(2)}%)`, s.y - k * 13, dn);
   tag(`${fmtP(i.e, n)}   R:R 1:${i.rr.toFixed(2)}`, e.y, "#58657a");
 }
+/* time left until the forming candle closes, under the current price label */
+function candleLeft(now = Date.now()) {
+  const T = TFMS[S.tf], t = Math.ceil((T - (((now - B.at(-1).t) % T) + T) % T) / 1000), p = n => String(n).padStart(2, "0"), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60;
+  return t >= 86400 ? `${Math.floor(h / 24)}d ${p(h % 24)}h` : h ? `${h}:${p(m)}:${p(t % 60)}` : `${p(m)}:${p(t % 60)}`;
+}
+function paintLeft(c, w, h) {
+  if (!B.length || D.set.left === false) return;
+  const b = B.at(-1), y = Y(b.c); if (y == null || y < 0 || y > h) return;
+  const H = 17, top = y + 9 + H > h ? y - 9 - H : y + 8.5;
+  c.save(); c.fillStyle = css(b.c >= b.o ? "--up" : "--dn"); c.beginPath(); c.roundRect(0, top, w - 4, H, [0, 0, 3, 3]); c.fill();
+  c.fillStyle = "rgba(0,0,0,.22)"; c.fill();
+  c.fillStyle = "#fff"; c.font = "600 11.5px " + getComputedStyle(document.body).fontFamily; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(candleLeft(), (w - 4) / 2, top + H / 2 + .5, w - 8); c.restore();
+}
+(function tick() { if (!document.hidden && B.length) redraw(); setTimeout(tick, 1000 - Date.now() % 1000 + 5); })();
 candle.attachPrimitive({
+  priceAxisPaneViews: () => [{ zOrder: () => "top", renderer: () => ({ draw: t => t.useMediaCoordinateSpace(({ context, mediaSize }) => paintLeft(context, mediaSize.width, mediaSize.height)) }) }],
   attached(p) { reqDraw = p.requestUpdate; }, detached() { }, updateAllViews() { },
   paneViews: () => [{ zOrder: () => "top", renderer: () => ({ draw: t => t.useMediaCoordinateSpace(({ context, mediaSize }) => paint(context, mediaSize.width, mediaSize.height)) }) }],
   priceAxisViews: () => B.length ? freeAlerts().concat(drag && drag.fresh ? [drag.al] : []).map(a => ({ coordinate: () => Y(alPrice(a)) ?? -99, text: () => fmtP(alPrice(a), a.dec), textColor: () => css("--acT"), backColor: () => css("--ac") })).concat(myDraws().filter(d => d.type === "hline" || d.id === sel).flatMap(d => (d.type === "vline" || d.type === "text" ? [] : d.pts).map(p => ({ coordinate: () => Y(p.p) ?? -99, text: () => fmtP(p.p, dec()), textColor: () => "#fff", backColor: () => isPos(d) ? "#58657a" : d.col })))) : []
@@ -2311,7 +2326,8 @@ function maDlg() {
   const COL = ["#4c9be8", "#e2ac4d", "#8f7ee7", "#2fb58c", "#e5605e", "#e07bb5"];
   const draw = () => {
     $("#modal .body").innerHTML = live("ma").map(m => `<div class="ma" data-id="${m.id}"><input type="checkbox" ${m.on ? "checked" : ""} aria-label="Show"><select class="in" aria-label="Type"><option value="ema" ${m.k === "ema" ? "selected" : ""}>EMA</option><option value="sma" ${m.k === "sma" ? "selected" : ""}>SMA</option></select><input class="in" type="number" inputmode="numeric" min="1" max="1000" value="${m.n}" aria-label="Length"><input type="color" value="${esc(m.col)}" aria-label="Colour"><button class="ic" aria-label="Remove">${I.del}</button></div>`).join("") +
-      `<div class="bts" style="margin:14px 0"><button class="btn" data-add="ema">Add EMA</button><button class="btn" data-add="sma">Add SMA</button></div><label class="ck"><input type="checkbox" id="vo" ${D.set.vol ? "checked" : ""}>Show volume</label>`;
+      `<div class="bts" style="margin:14px 0"><button class="btn" data-add="ema">Add EMA</button><button class="btn" data-add="sma">Add SMA</button></div><label class="ck"><input type="checkbox" id="vo" ${D.set.vol ? "checked" : ""}>Show volume</label><label class="ck"><input type="checkbox" id="lo" ${D.set.left !== false ? "checked" : ""}>Show time left in the candle</label>`;
+    $("#lo").onchange = e => { setOpt({ left: e.target.checked }); redraw(); };
     $("#vo").onchange = e => { setOpt({ vol: e.target.checked }); theme(); };
   };
   dlg("Moving averages", ""); draw();
