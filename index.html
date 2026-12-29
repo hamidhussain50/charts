@@ -58,6 +58,10 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke
 #selbar button[aria-pressed=true]{background:var(--pan2);color:var(--ac)}
 #selbar input[type=color]{width:30px;height:28px;padding:2px;border:0;background:none;cursor:pointer}
 #selbar select{height:30px;background:var(--pan2);border:0;border-radius:6px;padding:0 4px}
+.cdr{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:9px 0}.cd{padding:9px 4px;font-size:13px;white-space:nowrap}.cd small{display:block;font-weight:400;font-size:11px}.cd.u{color:var(--up)}.cd.d{color:var(--dn)}#pane .cd[aria-pressed=true],#pane .cd[aria-pressed=true]:hover{color:#fff}#pane .cd.u[aria-pressed=true]{background:var(--up)}#pane .cd.d[aria-pressed=true]{background:var(--dn)}
+#plus{position:absolute;z-index:5;width:26px;height:26px;padding:3px;background:var(--ac);color:var(--acT);display:grid;place-items:center;box-shadow:var(--sh)}
+#plus:hover{background:var(--ac);filter:brightness(1.12)}#plus svg{width:18px;height:18px}
+#chart.ns,#chart.ns *{cursor:ns-resize!important}
 #hint{position:absolute;bottom:36px;left:50%;transform:translateX(-50%);z-index:5;background:var(--pan2);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;white-space:nowrap;box-shadow:var(--sh)}
 #sound{position:absolute;bottom:36px;right:80px;z-index:5;background:var(--ac);color:var(--acT);font-weight:600;padding:8px 13px;box-shadow:var(--sh)}
 #ctx{position:fixed;z-index:30;background:var(--pan);border:1px solid var(--line);border-radius:9px;padding:4px;box-shadow:var(--sh);min-width:210px}
@@ -150,7 +154,7 @@ table.bt tbody tr{cursor:pointer}table.cmp tbody tr{cursor:default}table.cmp th:
 #top{gap:0;padding:0 4px}#top>button{padding:0 7px}#top .lb{display:none}
 #tfs{padding:0 2px;margin:0;gap:0;justify-content:space-between;flex:1 1 auto}#tfs button{padding:8px 4px;font-size:13px}#top .sp{display:none}#symBtn{font-size:14px;gap:2px}
 #legend{font-size:11px}#hint{white-space:normal;width:86%;text-align:center}
-#selbar{top:auto;bottom:34px}
+#selbar{top:auto;bottom:34px}#toast{bottom:auto;top:calc(env(safe-area-inset-top) + 100px)}
 .scrim{place-items:end center;padding:0}.dlg{border-radius:14px 14px 0 0;padding-bottom:env(safe-area-inset-bottom)}
 #ring{place-items:center;padding:14px}#ring .dlg{border-radius:14px}
 }
@@ -174,6 +178,7 @@ table.bt tbody tr{cursor:pointer}table.cmp tbody tr{cursor:default}table.cmp th:
   <div id="chart"></div>
   <div id="legend"></div>
   <div id="msg" hidden></div>
+  <button id="plus" hidden aria-label="Add alert at this price"></button>
   <div id="selbar" hidden></div>
   <div id="hint" hidden></div>
   <button id="sound">Click to turn alert sound on</button>
@@ -336,6 +341,7 @@ function rulesAt(b, hd, R) {
 const lastClosed = (tf, now) => tf === "1w" ? mondayOf(now) - TFMS[tf] : Math.floor(now / TFMS[tf]) * TFMS[tf] - TFMS[tf];
 /* null = the closed candle has not arrived yet. ok = tell the person now. */
 async function setupSignal(a, now) {
+  if (a.kind === "candle") return candleSignal(a, now);
   const T = TFMS[a.tf], want = lastClosed(a.tf, now), H = HTF[a.tf]; let bars, feed, err;
   for (const f of a.feeds) { try { bars = await fetchBars(f, a.tf, 300); feed = f; if (bars.length >= 120) break; } catch (e) { err = e; } }
   if (!bars) throw err || new Error("no prices");
@@ -351,7 +357,21 @@ async function setupSignal(a, now) {
   const r = rulesAt(closed, d, a.R), price = bars[bars.length - 1].c, moved = r.ok ? (price - r.entry) * r.dir / r.risk : 0;
   return { t: want, price, d, sig: r.ok ? r : null, ok: r.ok && moved > -1 && moved <= .5 && now - want - T <= Math.min(T, 9e5) };
 }
+/* Candle alerts: the last closed candle finished above its open (bullish) or below it (bearish). */
+async function candleSignal(a, now) {
+  const T = TFMS[a.tf], want = lastClosed(a.tf, now); let bars, err;
+  for (const f of a.feeds) { try { bars = await fetchBars(f, a.tf, 4); if (bars.length) break; } catch (e) { err = e; } }
+  if (!bars) throw err || new Error("no prices");
+  const b = bars.find(x => x.t === want); if (!b) return null;
+  const dir = Math.sign(b.c - b.o);
+  return { t: want, price: bars[bars.length - 1].c, candle: b, ok: dir === a.dir && now - want - T <= Math.min(T, 9e5) };
+}
+const setupDone = a => a.rep === "once" && a.sig > 0 && a.sig + TFMS[a.tf] > a.armed; // an "once" alert that has already rung
 function setupText(a, s) {
+  if (a.kind === "candle") {
+    const b = s.candle, f = p => fmtP(p, a.dec);
+    return { title: `${a.name} ${a.tf} candle closed ${a.dir > 0 ? "BULLISH" : "BEARISH"}`, text: `Open ${f(b.o)}, close ${f(b.c)} (${b.c >= b.o ? "+" : ""}${((b.c / b.o - 1) * 100).toFixed(2)}%)\nHigh ${f(b.h)}, low ${f(b.l)}\nPrice now ${f(s.price)}` };
+  }
   const g = s.sig, L = g.dir > 0, f = p => fmtP(p, a.dec), H = HTF[a.tf];
   return { title: `${L ? "BUY" : "SELL"} ${a.name} ${a.tf}: all setup rules met`, text: `Entry near ${f(g.entry)} (market)\nStop loss ${f(g.sl)}\nTake profit ${f(g.tp)} (${g.R}R)\nPrice now ${f(s.price)}\nSkip it if price is ${L ? "above" : "below"} ${f(g.entry + g.dir * .5 * g.risk)}${H ? `\n${H} is ${s.d > 0 ? "bullish" : "bearish"}` : ""}` };
 }
@@ -417,7 +437,7 @@ async function signal(DB, a, sig, m) {
 /* Setup alerts: each is checked once per closed candle, two per pass to stay inside the free plan. */
 async function checkSetups(DB, errs) {
   const { results } = await DB.prepare("SELECT * FROM setups").all(), now = Date.now();
-  const on = results.map(r => ({ ...JSON.parse(r.j), chk: r.chk || 0, sig0: r.sig || 0 })).filter(a => a.on && !a.del);
+  const on = results.map(r => ({ ...JSON.parse(r.j), chk: r.chk || 0, sig0: r.sig || 0, sig: r.sig || 0 })).filter(a => a.on && !a.del && !setupDone(a));
   const due = on.map(a => ({ a, want: lastClosed(a.tf, now), T: TFMS[a.tf] })).filter(x => x.want > x.a.chk && x.want + x.T > x.a.armed && now - x.want - x.T > 2000).sort((x, y) => x.a.chk - y.a.chk).slice(0, 2);
   for (const { a, want, T } of due) {
     let done = true;
@@ -478,7 +498,7 @@ export default {
         await env.DB.prepare("DELETE FROM setups WHERE json_extract(j,'$.del')=1 AND u<?").bind(Date.now() - 60 * 864e5).run();
         const su = (await env.DB.prepare("SELECT id,sig,last FROM setups WHERE sig>0 AND last IS NOT NULL").all()).results;
         const { results } = await env.DB.prepare("SELECT id,fired,price FROM alerts WHERE fired>0").all();
-        return reply({ ok: true, v: 3, now: Date.now(), setups: su, state: results, status: await getMeta(env.DB, "status"), tested: await getMeta(env.DB, "tested") });
+        return reply({ ok: true, v: 4, now: Date.now(), setups: su, state: results, status: await getMeta(env.DB, "status"), tested: await getMeta(env.DB, "tested") });
       }
       if (path === "/fire") {
         const r = await env.DB.prepare("SELECT * FROM alerts WHERE id=?").bind(String(b.id)).first();
@@ -667,6 +687,7 @@ function rulesAt(b, hd, R) {
 const lastClosed = (tf, now) => tf === "1w" ? mondayOf(now) - TFMS[tf] : Math.floor(now / TFMS[tf]) * TFMS[tf] - TFMS[tf];
 /* null = the closed candle has not arrived yet. ok = tell the person now. */
 async function setupSignal(a, now) {
+  if (a.kind === "candle") return candleSignal(a, now);
   const T = TFMS[a.tf], want = lastClosed(a.tf, now), H = HTF[a.tf]; let bars, feed, err;
   for (const f of a.feeds) { try { bars = await fetchBars(f, a.tf, 300); feed = f; if (bars.length >= 120) break; } catch (e) { err = e; } }
   if (!bars) throw err || new Error("no prices");
@@ -682,7 +703,21 @@ async function setupSignal(a, now) {
   const r = rulesAt(closed, d, a.R), price = bars[bars.length - 1].c, moved = r.ok ? (price - r.entry) * r.dir / r.risk : 0;
   return { t: want, price, d, sig: r.ok ? r : null, ok: r.ok && moved > -1 && moved <= .5 && now - want - T <= Math.min(T, 9e5) };
 }
+/* Candle alerts: the last closed candle finished above its open (bullish) or below it (bearish). */
+async function candleSignal(a, now) {
+  const T = TFMS[a.tf], want = lastClosed(a.tf, now); let bars, err;
+  for (const f of a.feeds) { try { bars = await fetchBars(f, a.tf, 4); if (bars.length) break; } catch (e) { err = e; } }
+  if (!bars) throw err || new Error("no prices");
+  const b = bars.find(x => x.t === want); if (!b) return null;
+  const dir = Math.sign(b.c - b.o);
+  return { t: want, price: bars[bars.length - 1].c, candle: b, ok: dir === a.dir && now - want - T <= Math.min(T, 9e5) };
+}
+const setupDone = a => a.rep === "once" && a.sig > 0 && a.sig + TFMS[a.tf] > a.armed; // an "once" alert that has already rung
 function setupText(a, s) {
+  if (a.kind === "candle") {
+    const b = s.candle, f = p => fmtP(p, a.dec);
+    return { title: `${a.name} ${a.tf} candle closed ${a.dir > 0 ? "BULLISH" : "BEARISH"}`, text: `Open ${f(b.o)}, close ${f(b.c)} (${b.c >= b.o ? "+" : ""}${((b.c / b.o - 1) * 100).toFixed(2)}%)\nHigh ${f(b.h)}, low ${f(b.l)}\nPrice now ${f(s.price)}` };
+  }
   const g = s.sig, L = g.dir > 0, f = p => fmtP(p, a.dec), H = HTF[a.tf];
   return { title: `${L ? "BUY" : "SELL"} ${a.name} ${a.tf}: all setup rules met`, text: `Entry near ${f(g.entry)} (market)\nStop loss ${f(g.sl)}\nTake profit ${f(g.tp)} (${g.R}R)\nPrice now ${f(s.price)}\nSkip it if price is ${L ? "above" : "below"} ${f(g.entry + g.dir * .5 * g.risk)}${H ? `\n${H} is ${s.d > 0 ? "bullish" : "bearish"}` : ""}` };
 }
@@ -699,7 +734,7 @@ const I = {
   vline: svg('<path d="M12 2v7M12 15v7"/><circle cx="12" cy="12" r="2"/>'), rect: svg('<rect x="4" y="6" width="16" height="12"/>'),
   channel: svg('<path d="M3 15L17 4M7 20L21 9"/>'), long: svg('<path d="M4 14h16M4 20h16M4 4h16" /><path d="M12 12V7M9.500 9.500L12 7l2.500 2.500"/>'), short: svg('<path d="M4 10h16M4 20h16M4 4h16"/><path d="M12 12v5M9.500 14.500L12 17l2.500-2.500"/>'),
   text: svg('<path d="M5 6V4h14v2M12 4v16M9 20h6"/>'), arrow: svg('<path d="M4 20L20 4M11 4h9v9"/>'), mag: svg('<path d="M6 4v8a6 6 0 0012 0V4h-4v8a2 2 0 01-4 0V4zM6 8h4M14 8h4"/>'),
-  bt: svg('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'), an: svg('<circle cx="10.500" cy="10.500" r="7"/><path d="M20.500 20.500l-5-5M7 12l2.500-2.500 2 2L14.500 8"/>'), eye: svg('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'), undo: svg('<path d="M8 5L4 9l4 4"/><path d="M4 9h10a6 6 0 010 12h-3"/>'),
+  bt: svg('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'), an: svg('<circle cx="10.500" cy="10.500" r="7"/><path d="M20.500 20.500l-5-5M7 12l2.500-2.500 2 2L14.500 8"/>'), alert: svg('<path d="M5 11a6 6 0 0110-4.500M17 12c.300 4 2.500 5 2.500 5h-17S5 16 5 11M9 20.500a2.200 2.200 0 004 0M19 3v6M16 6h6"/>'), eye: svg('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'), undo: svg('<path d="M8 5L4 9l4 4"/><path d="M4 9h10a6 6 0 010 12h-3"/>'),
   bell: svg('<path d="M6 10a6 6 0 0112 0c0 6 2.500 7 2.500 7h-17S6 16 6 10zM10 20.500a2.200 2.200 0 004 0"/>'), del: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
   gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.900 4.900l2.900 2.900M16.200 16.200l2.900 2.900M4.900 19.100l2.900-2.900M16.200 7.800l2.900-2.900"/>'),
   ind: svg('<path d="M3 17c4 0 5-10 9-10s4 6 9 6"/><path d="M3 21c5-1 8-6 18-5" opacity=".5"/>'), x: svg('<path d="M6 6l12 12M18 6L6 18"/>'), dn: svg('<path d="M6 9l6 6 6-6"/>'), plus: svg('<path d="M12 5v14M5 12h14"/>'),
@@ -958,7 +993,7 @@ async function load() {
   const my = ++cur, s = sym(); if (!s) { msg("Add a symbol to start."); return; }
   unChart?.(); unChart = null; B = []; days = []; noMore = false; loadingOld = false;
   candle.setData([]); volS.setData([]); for (const x of maS.values()) x.s.setData([]);
-  ls.set("sc.sym", S.id); ls.set("sc.tf", S.tf); select(null); drawTop(); drawLegend(); drawWatch(); msg("Loading " + esc(s.name) + "…");
+  ls.set("sc.sym", S.id); ls.set("sc.tf", S.tf); select(null); drawTop(); if (tab === "alerts") drawAlerts(); drawLegend(); drawWatch(); msg("Loading " + esc(s.name) + "…");
   try {
     const { fi, bars } = await firstFeed(s, S.tf, 1000);
     if (my !== cur) return;
@@ -1041,11 +1076,11 @@ function ptAt(x, y, snap = S.magnet) {
 }
 
 /* ---------- drawings ---------- */
-const TOOLS = [["cur", "Select and move (V)"], 0, ["trend", "Trend line (T)", 2], ["ray", "Ray (Y)", 2], ["hline", "Horizontal line (H)", 1], ["vline", "Vertical line (U)", 1], ["channel", "Parallel channel (C)", 3], ["rect", "Rectangle / zone (R)", 2], 0, ["long", "Long position (L)", 1], ["short", "Short position (S)", 1], 0, ["text", "Text note (N)", 1], ["arrow", "Arrow (A)", 2]];
-const KEYS = { v: "cur", t: "trend", y: "ray", h: "hline", u: "vline", c: "channel", r: "rect", l: "long", s: "short", n: "text", a: "arrow" };
+const TOOLS = [["cur", "Select and move (V)"], ["alert", "Alert: click a price on the chart (B)", 1], 0, ["trend", "Trend line (T)", 2], ["ray", "Ray (Y)", 2], ["hline", "Horizontal line (H)", 1], ["vline", "Vertical line (U)", 1], ["channel", "Parallel channel (C)", 3], ["rect", "Rectangle / zone (R)", 2], 0, ["long", "Long position (L)", 1], ["short", "Short position (S)", 1], 0, ["text", "Text note (N)", 1], ["arrow", "Arrow (A)", 2]];
+const KEYS = { v: "cur", b: "alert", t: "trend", y: "ray", h: "hline", u: "vline", c: "channel", r: "rect", l: "long", s: "short", n: "text", a: "arrow" };
 const NEED = Object.fromEntries(TOOLS.filter(Boolean).map(t => [t[0], t[2]]));
 const NAMES = { trend: "Trend line", ray: "Ray", hline: "Horizontal line", vline: "Vertical line", channel: "Channel", rect: "Zone", long: "Long position", short: "Short position", text: "Text", arrow: "Arrow" };
-let tool = "cur", making = null, sel = null, over = null, drag = null, undo = [];
+let tool = "cur", making = null, sel = null, selA = null, over = null, drag = null, undo = [], ghost = null, mouseY = null, pills = {};
 const myDraws = () => S.hide ? [] : live("draw").filter(d => d.sym === S.id);
 const isPos = d => d.type === "long" || d.type === "short";
 let reqDraw = () => { };
@@ -1096,12 +1131,30 @@ function paint(c, W, H) {
     if (on || d.id === over) for (const p of q.H) { c.fillStyle = css("--bg"); c.strokeStyle = isPos(d) ? css("--ac") : d.col; c.lineWidth = 1.5; c.beginPath(); c.arc(p.x, p.y, on ? 5 : 3.5, 0, 7); c.fill(); c.stroke(); }
   }
   paintAn(c, g, W); paintBT(c, g, W);
-  // price alerts that are not tied to a drawing
-  for (const a of live("alert")) if (a.sym === S.id && a.on && !a.draw) {
-    const y = Y(a.price); if (y == null) continue; c.strokeStyle = c.fillStyle = css("--ac"); c.lineWidth = 1; c.setLineDash([3, 4]); c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); c.setLineDash([]);
-    const t = `Alert ${fmtP(a.price, a.dec)}`; c.textAlign = "right"; c.fillText(t, W - 8, y - 9); c.textAlign = "left";
-  }
+  paintAlerts(c, W, H);
   c.restore();
+}
+const BELL = new Path2D("M6 10a6 6 0 0112 0c0 6 2.500 7 2.500 7h-17S6 16 6 10zM10 20.500a2.200 2.200 0 004 0");
+const freeAlerts = () => live("alert").filter(a => a.sym === S.id && a.on && !a.draw);
+const alPrice = a => drag && drag.al && drag.al.id === a.id ? drag.p : a.price;
+/* Alert lines: a dashed line with a pill you can grab, and a cross to delete it while it is hovered or selected. */
+function paintAlerts(c, W, H) {
+  pills = {}; const list = freeAlerts(); if (drag && drag.fresh) list.push(drag.al); if (ghost != null && !drag) list.push({ id: "ghost", price: ghost, dec: dec(), cond: "cross" });
+  const ac = css("--ac"), acT = css("--acT"), last = Q[S.id]?.last; c.font = "600 11.5px system-ui,sans-serif";
+  for (const a of list) {
+    const p = alPrice(a), y = Y(p); if (y == null || y < -20 || y > H + 20) continue;
+    const hot = a.id === selA || over === "al:" + a.id || (drag && drag.al && drag.al.id === a.id), g = a.id === "ghost", mv = g || (drag && drag.al && drag.al.id === a.id);
+    c.globalAlpha = g ? .65 : 1; c.strokeStyle = ac; c.lineWidth = hot ? 2 : 1; c.setLineDash(hot ? [7, 4] : [3, 4]); c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); c.setLineDash([]);
+    const t = (a.cond === "up" ? "↑ " : a.cond === "down" ? "↓ " : "") + fmtP(p, a.dec) + (mv && last ? `  ${p >= last ? "+" : ""}${((p / last - 1) * 100).toFixed(2)}%` : a.note && !hot ? "  " + a.note.slice(0, 22) : ""), x = hot && !mv ? 20 : 0, w = c.measureText(t).width + 30 + x, h = 22, px = W - w - 34;
+    c.fillStyle = hot || g ? ac : css("--pan"); c.beginPath(); c.roundRect(px, y - h / 2, w, h, 6); c.fill(); if (!hot && !g) { c.lineWidth = 1; c.stroke(); }
+    c.fillStyle = c.strokeStyle = hot || g ? acT : ac; c.save(); c.translate(px + 6, y - 7.5); c.scale(.62, .62); c.lineWidth = 2.2; c.stroke(BELL); c.restore(); c.fillText(t, px + 24, y + .5);
+    if (x) { const k = px + w - 13; c.lineWidth = 1.8; c.beginPath(); c.moveTo(k - 4, y - 4); c.lineTo(k + 4, y + 4); c.moveTo(k + 4, y - 4); c.lineTo(k - 4, y + 4); c.stroke(); }
+    c.globalAlpha = 1; if (!g) pills[a.id] = { x: px, y: y - h / 2, w, h, del: x ? px + w - 24 : Infinity };
+  }
+}
+function hitAlert(x, y, tol) { // pill first, then the nearest line
+  for (const [id, q] of Object.entries(pills)) if (x >= q.x - 3 && x <= q.x + q.w + 3 && y >= q.y - tol / 2 && y <= q.y + q.h + tol / 2) return { id, pill: true, del: x >= q.del };
+  let b = null, bd = tol; for (const a of freeAlerts()) { const d = Math.abs((Y(a.price) ?? -999) - y); if (d < bd) { bd = d; b = { id: a.id }; } } return b;
 }
 function posInfo(d) { const [e, t, s] = d.pts.map(p => p.p), rw = Math.abs(t - e), rk = Math.abs(e - s); return { e, t, s, rw, rk, rr: rk ? rw / rk : 0 }; }
 function paintPos(c, d, q) {
@@ -1117,7 +1170,7 @@ function paintPos(c, d, q) {
 candle.attachPrimitive({
   attached(p) { reqDraw = p.requestUpdate; }, detached() { }, updateAllViews() { },
   paneViews: () => [{ zOrder: () => "top", renderer: () => ({ draw: t => t.useMediaCoordinateSpace(({ context, mediaSize }) => paint(context, mediaSize.width, mediaSize.height)) }) }],
-  priceAxisViews: () => B.length ? myDraws().filter(d => d.type === "hline" || d.id === sel).flatMap(d => (d.type === "vline" || d.type === "text" ? [] : d.pts).map(p => ({ coordinate: () => Y(p.p) ?? -99, text: () => fmtP(p.p, dec()), textColor: () => "#fff", backColor: () => isPos(d) ? "#58657a" : d.col }))) : []
+  priceAxisViews: () => B.length ? freeAlerts().concat(drag && drag.fresh ? [drag.al] : []).map(a => ({ coordinate: () => Y(alPrice(a)) ?? -99, text: () => fmtP(alPrice(a), a.dec), textColor: () => css("--acT"), backColor: () => css("--ac") })).concat(myDraws().filter(d => d.type === "hline" || d.id === sel).flatMap(d => (d.type === "vline" || d.type === "text" ? [] : d.pts).map(p => ({ coordinate: () => Y(p.p) ?? -99, text: () => fmtP(p.p, dec()), textColor: () => "#fff", backColor: () => isPos(d) ? "#58657a" : d.col })))) : []
 });
 const segD = (p, a, b) => { const dx = b.x - a.x, dy = b.y - a.y, k = dx * dx + dy * dy, u = k ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / k)) : 0; return Math.hypot(p.x - a.x - u * dx, p.y - a.y - u * dy); };
 function hit(x, y, tol) {
@@ -1133,10 +1186,10 @@ function hit(x, y, tol) {
   return null;
 }
 const lock = on => chart.applyOptions({ handleScroll: !on, handleScale: !on });
-function setTool(t) { tool = t; making = null; $("#chart").classList.toggle("draw", t !== "cur"); if (t !== "cur") select(null); lock(t !== "cur"); drawTools(); hint(); redraw(); }
+function setTool(t) { tool = t; making = null; ghost = null; $("#plus").hidden = true; $("#chart").classList.toggle("draw", t !== "cur"); if (t !== "cur") select(null); lock(t !== "cur"); drawTools(); hint(); redraw(); }
 function hint() {
   const n = NEED[tool], h = $("#hint"); let t = "";
-  if (tool !== "cur") t = n === 1 ? (isPos({ type: tool }) ? "Click your entry price" : "Click on the chart to place it") : making?.pts.length >= 3 ? "Click to set the channel width" : making ? "Click the second point" : "Click the first point, or press and drag";
+  if (tool === "alert") t = "Click the price for your alert, or press and drag to fine-tune"; else if (tool !== "cur") t = n === 1 ? (isPos({ type: tool }) ? "Click your entry price" : "Click on the chart to place it") : making?.pts.length >= 3 ? "Click to set the channel width" : making ? "Click the second point" : "Click the first point, or press and drag";
   h.hidden = !t; h.textContent = t;
 }
 const styleOf = t => { let s = {}; try { s = JSON.parse(ls.get("sc.style") || "{}")[t] || {}; } catch (e) { } return { col: { rect: "#8f7ee7", text: "#e2ac4d", arrow: "#e2ac4d", vline: "#8b95a6" }[t] || "#4c9be8", w: t === "text" ? 2 : 2, dash: false, ext: t === "rect", ...s }; };
@@ -1144,8 +1197,25 @@ function keepStyle(d) { let s = {}; try { s = JSON.parse(ls.get("sc.style") || "
 const clone = o => JSON.parse(JSON.stringify(o));
 function commit(d, before) { undo.push([d.id, before ? clone(before) : null]); if (undo.length > 60) undo.shift(); put("draw", d); moveAlerts(d); drawTools(); redraw(); }
 function delDraw(id) { const d = D.draw[id]; if (!d || d.del) return; undo.push([id, clone(d)]); drop("draw", id); let n = 0; for (const a of live("alert")) if (a.draw === id) { drop("alert", a.id); n++; } select(null); if (n) { toast("Drawing and its alert removed"); drawAlerts(); } drawTools(); redraw(); }
-function doUndo() { const u = undo.pop(); if (!u) return; const [id, was] = u; if (was) { put("draw", was); moveAlerts(was); } else { drop("draw", id); for (const a of live("alert")) if (a.draw === id) drop("alert", a.id); drawAlerts(); } if (sel === id && !was) select(null); drawTools(); drawSel(); redraw(); }
-function select(id) { sel = id; drawSel(); redraw(); }
+function doUndo() {
+  const u = undo.pop(); if (!u) return; const [id, was, kind] = u;
+  if (kind === "alert") { if (was) { const a = { ...was, fired: Math.max(was.fired || 0, D.alert[id]?.fired || 0) }; put("alert", a.on ? armNow(a) : a); } else drop("alert", id); if (selA) select(null); drawAlerts(); drawTools(); drawSel(); redraw(); return; } if (was) { put("draw", was); moveAlerts(was); } else { drop("draw", id); for (const a of live("alert")) if (a.draw === id) drop("alert", a.id); drawAlerts(); } if (sel === id && !was) select(null); drawTools(); drawSel(); redraw(); }
+function select(id) { sel = id; selA = null; drawSel(); redraw(); }
+function selectA(id) { sel = null; selA = id; drawSel(); redraw(); }
+/* ---- quick alerts: one click on the chart, then drag ---- */
+const alDef = () => { try { return JSON.parse(ls.get("sc.alDef") || "{}"); } catch (e) { return {}; } };
+function newAlert(price, d) {
+  const s = sym(), f = alDef(), g = d ? geomOf(d) : { a: flat(price) }; if (!g) return null;
+  return { id: uid(), sym: s.id, name: s.name, feeds: s.feeds, dec: dec(), draw: d ? d.id : undefined, price: d ? null : price, g, cond: d && ["rect", "channel"].includes(d.type) ? "enter" : "cross", rep: f.rep || "once", note: "", sound: f.sound !== false, push: f.push !== false, url: location.protocol === "https:" ? redirectUri() : undefined, fired: 0, ord: Date.now() };
+}
+function pushUndo(a, before) { undo.push([a.id, before ? clone(before) : null, "alert"]); if (undo.length > 60) undo.shift(); drawTools(); }
+function saveAlert(a, before) {
+  unlock(); pushUndo(a, before); put("alert", armNow(a)); drawAlerts(); if (a.draw) drawSel(); else selectA(a.id); redraw();
+  const at = a.draw ? "" : " at " + fmtP(a.price, a.dec); toast(before ? `Alert moved to ${fmtP(a.price, a.dec)}` : pocket().ok ? `Alert${at} is on, also with the phone locked` : `Alert${at} is on, but only while this app is open. Turn on pocket mode in the Alerts tab.`, before || pocket().ok ? 2600 : 6000);
+  if (!before && "Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => { });
+}
+function quickAlert(price) { if (price > 0) saveAlert(newAlert(price)); }
+function delAlert(id) { const a = D.alert[id]; if (!a || a.del) return; pushUndo(a, a); drop("alert", id); if (selA === id) select(null); drawAlerts(); drawSel(); redraw(); toast("Alert deleted. Press undo to bring it back."); }
 async function finish() {
   const d = making; making = null;
   if (d.type === "text") { const t = await askText(""); if (!t) { setTool("cur"); return; } d.text = t; }
@@ -1164,6 +1234,10 @@ const at = e => { const r = cEl.getBoundingClientRect(); return { x: e.clientX -
 const inPane = p => p.x < chart.timeScale().width() && p.y < cEl.clientHeight - chart.timeScale().height();
 cEl.addEventListener("pointerdown", e => {
   $("#ctx").hidden = true; if (e.button) return; const p = at(e); if (!inPane(p) || !B.length) return;
+  const grab = () => { try { cEl.setPointerCapture(e.pointerId); } catch (x) { } };
+  if (tool === "alert") {
+    const pt = ptAt(p.x, p.y); if (!pt || !(pt.p > 0)) return; ghost = null; drag = { al: newAlert(pt.p), fresh: true, p: pt.p, x: p.x, y: p.y, moved: true }; grab(); redraw(); return;
+  }
   if (tool !== "cur") {
     const pt = ptAt(p.x, p.y); if (!pt) return;
     if (!making) { making = newDraw(pt); if (NEED[tool] === 1) { finish(); return; } making.pts.push({ ...pt }); }
@@ -1171,17 +1245,26 @@ cEl.addEventListener("pointerdown", e => {
     drag = { mk: true, x: p.x, y: p.y, moved: false, n: making.pts.length, first: making.pts.length === 2 && !making.second }; try { cEl.setPointerCapture(e.pointerId); } catch (x) { }
     hint(); redraw(); return;
   }
-  const h = hit(p.x, p.y, e.pointerType === "touch" ? 14 : 7);
-  if (!h) { if (sel) select(null); return; }
+  const tc = e.pointerType === "touch", h = hit(p.x, p.y, tc ? 14 : 7), al = hitAlert(p.x, p.y, tc ? 14 : 6);
+  if (al && (al.pill || !h)) {
+    if (al.del) { e.stopPropagation(); delAlert(al.id); return; }
+    selectA(al.id); lock(true); const a = D.alert[al.id]; drag = { al: a, was: clone(a), p: a.price, off: Y(a.price) - p.y, x: p.x, y: p.y, moved: false }; grab(); redraw(); return;
+  }
+  if (!h) { if (sel || selA) select(null); return; }
   select(h.d.id); lock(true); drag = { d: h.d, h: h.h, was: clone(h.d), x: p.x, y: p.y, start: ptAt(p.x, p.y, false), moved: false }; try { cEl.setPointerCapture(e.pointerId); } catch (x) { }
 }, true);
 cEl.addEventListener("pointermove", e => {
-  const p = at(e);
+  const p = at(e); if (e.pointerType === "mouse") { mouseY = inPane(p) ? p.y : null; placePlus(p, e.buttons); }
+  if (drag && drag.al) {
+    if (!drag.moved && Math.abs(p.y - drag.y) < 3) return; drag.moved = true;
+    const pt = ptAt(p.x, Math.max(2, Math.min(p.y + (drag.off || 0), cEl.clientHeight - chart.timeScale().height() - 2))); if (pt && pt.p > 0) { drag.p = pt.p; const t = !drag.fresh && $("#selbar [data-a=ed] b"); if (t) t.textContent = fmtP(pt.p, drag.al.dec); redraw(); } return;
+  }
+  if (tool === "alert") { const pt = e.pointerType === "mouse" && inPane(p) ? ptAt(p.x, p.y) : null; ghost = pt && pt.p > 0 ? pt.p : null; redraw(); return; }
   if (making && making.pts.length > 1) { const pt = ptAt(p.x, p.y); if (pt) { making.pts[making.pts.length - 1] = pt; if (drag && Math.hypot(p.x - drag.x, p.y - drag.y) > 7) drag.moved = true; redraw(); } return; }
   if (drag && drag.d) {
     if (!drag.moved && Math.hypot(p.x - drag.x, p.y - drag.y) < 3) return; drag.moved = true; moveTo(drag, p); redraw(); return;
   }
-  if (e.pointerType === "mouse" && tool === "cur" && !e.buttons) { const h = inPane(p) ? hit(p.x, p.y, 7) : null, id = h ? h.d.id : null; if (id !== over) { over = id; cEl.classList.toggle("over", !!id); redraw(); } }
+  if (e.pointerType === "mouse" && tool === "cur" && !e.buttons) { const h = inPane(p) ? hit(p.x, p.y, 7) : null, al = inPane(p) ? hitAlert(p.x, p.y, 6) : null, on = al && (al.pill || !h), id = on ? "al:" + al.id : h ? h.d.id : null; cEl.classList.toggle("ns", !!on && !al.del); cEl.classList.toggle("over", !!id && (!on || !!al.del)); if (id !== over) { over = id; redraw(); } }
 }, true);
 function moveTo(g, p) {
   const d = g.d, o = g.was.pts, pt = ptAt(p.x, p.y, g.h >= 0 && S.magnet); if (!pt) return;
@@ -1201,6 +1284,11 @@ function moveTo(g, p) {
 }
 function up(e) {
   const g = drag; drag = null; if (!g) return;
+  if (g.al) {
+    lock(false); const stop = e.type === "pointercancel";
+    if (g.fresh) { setTool("cur"); if (!stop) { g.al.price = g.p; g.al.g = { a: flat(g.p) }; saveAlert(g.al); } redraw(); return; }
+    const a = D.alert[g.al.id]; if (!stop && g.moved && g.p !== g.was.price && a && !a.del && a.on) saveAlert({ ...a, price: g.p, g: { a: flat(g.p) } }, g.was); else redraw(); return;
+  }
   if (g.mk) {
     if (!making) return;
     if (e.type === "pointercancel") { making = null; hint(); redraw(); return; }
@@ -1213,13 +1301,21 @@ function up(e) {
   lock(false); if (g.moved) commit(g.d, g.was); drawSel();
 }
 cEl.addEventListener("pointerup", up, true); cEl.addEventListener("pointercancel", up, true);
-cEl.addEventListener("dblclick", e => { const p = at(e), h = hit(p.x, p.y, 8); if (h && h.d.type === "text") editText(h.d); });
+cEl.addEventListener("pointerleave", () => { mouseY = null; if (ghost != null) { ghost = null; redraw(); } });
+/* the bell button that follows the mouse along the price scale */
+function placePlus(p, btn) {
+  const b = $("#plus"), on = !btn && tool === "cur" && !drag && B.length && inPane(p) && !(over || "").startsWith("al:"); b.hidden = !on; if (!on) return;
+  b.style.top = p.y - 13 + "px"; b.style.left = chart.timeScale().width() - 28 + "px"; const pt = ptAt(p.x, p.y); if (pt) { b.dataset.p = pt.p; b.title = "Alert at " + fmtP(pt.p, dec()); }
+}
+$("#plus").innerHTML = I.alert; $("#plus").onclick = () => { $("#plus").hidden = true; quickAlert(+$("#plus").dataset.p); };
+$("#wrap").addEventListener("pointerleave", () => $("#plus").hidden = true);
+cEl.addEventListener("dblclick", e => { const p = at(e), h = hit(p.x, p.y, 8), al = hitAlert(p.x, p.y, 6); if (al && !al.del && D.alert[al.id]) { alertDlg({ edit: D.alert[al.id] }); return; } if (h && h.d.type === "text") editText(h.d); });
 cEl.addEventListener("contextmenu", e => {
   e.preventDefault(); const p = at(e); if (!inPane(p) || !B.length) return; if (tool !== "cur") { setTool("cur"); return; }
-  const pt = ptAt(p.x, p.y, false), m = $("#ctx"), h = hit(p.x, p.y, 8); if (h) select(h.d.id);
-  m.innerHTML = `<button data-a="al">Add alert at ${fmtP(pt.p, dec())}</button><button data-a="hl">Horizontal line at ${fmtP(pt.p, dec())}</button>${h ? '<button data-a="del">Delete drawing</button>' : ""}<button data-a="fit">Reset chart view</button>`;
-  m.hidden = false; m.style.left = Math.min(e.clientX, innerWidth - 230) + "px"; m.style.top = Math.min(e.clientY, innerHeight - 170) + "px";
-  m.onclick = ev => { const a = ev.target.dataset.a; m.hidden = true; if (a === "al") alertDlg({ price: pt.p }); if (a === "hl") { const d = { id: uid(), sym: S.id, type: "hline", ...styleOf("hline"), pts: [pt] }; commit(d, null); select(d.id); } if (a === "del") delDraw(h.d.id); if (a === "fit") resetView(); };
+  const pt = ptAt(p.x, p.y, false), m = $("#ctx"), al = hitAlert(p.x, p.y, 8), h = al ? null : hit(p.x, p.y, 8); if (h) select(h.d.id); if (al) selectA(al.id);
+  m.innerHTML = (al ? '<button data-a="ae">Edit this alert</button><button data-a="ad">Delete this alert</button>' : "") + `<button data-a="al">Add alert at ${fmtP(pt.p, dec())}</button><button data-a="hl">Horizontal line at ${fmtP(pt.p, dec())}</button><button data-a="cu">Alert when a ${S.tf} candle closes bullish</button><button data-a="cb">Alert when a ${S.tf} candle closes bearish</button>${h ? '<button data-a="del">Delete drawing</button>' : ""}<button data-a="fit">Reset chart view</button>`;
+  m.hidden = false; m.style.left = Math.min(e.clientX, innerWidth - 300) + "px"; m.style.top = Math.min(e.clientY, innerHeight - 250) + "px";
+  m.onclick = ev => { const a = ev.target.dataset.a; m.hidden = true; if (a === "al") quickAlert(pt.p); if (a === "cu") setCandle(1, true); if (a === "cb") setCandle(-1, true); if (a === "ae") alertDlg({ edit: D.alert[al.id] }); if (a === "ad") delAlert(al.id); if (a === "hl") { const d = { id: uid(), sym: S.id, type: "hline", ...styleOf("hline"), pts: [pt] }; commit(d, null); select(d.id); } if (a === "del") delDraw(h.d.id); if (a === "fit") resetView(); };
 });
 document.addEventListener("pointerdown", e => { if (!e.target.closest("#ctx")) $("#ctx").hidden = true; });
 function resetView() { chart.priceScale("right").applyOptions({ autoScale: true }); chart.timeScale().resetTimeScale(); chart.timeScale().scrollToRealTime(); }
@@ -1228,7 +1324,9 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") { if ($("#modal").innerHTML) closeDlg(); else if (tool !== "cur") setTool("cur"); else select(null); return; }
   if ($("#modal").innerHTML || rings.length) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); doUndo(); return; }
+  if (e.altKey && e.code === "KeyA" && mouseY != null) { e.preventDefault(); const pt = ptAt(0, mouseY, false); if (pt) quickAlert(pt.p); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.key === "Delete" || e.key === "Backspace") && selA) { delAlert(selA); return; }
   if ((e.key === "Delete" || e.key === "Backspace") && sel) { delDraw(sel); return; }
   const t = KEYS[e.key.toLowerCase()]; if (t) setTool(t);
 });
@@ -1241,15 +1339,23 @@ $("#tools").onclick = e => {
   const x = b.dataset.x; if (x === "mag") { S.magnet = !S.magnet; ls.set("sc.mag", S.magnet ? "1" : "0"); } if (x === "hide") { S.hide = !S.hide; select(null); } if (x === "undo") doUndo(); if (x === "fit") resetView(); drawTools(); redraw();
 };
 function drawSel() {
-  const b = $("#selbar"), d = sel && D.draw[sel]; b.hidden = !d || !!d.del; if (b.hidden) return;
-  const pos = isPos(d), ex = ["trend", "channel", "rect"].includes(d.type);
+  const b = $("#selbar"), al = selA && D.alert[selA];
+  if (al && !al.del && al.on) {
+    b.hidden = false; const o = (v, l, c) => `<option value="${v}" ${v === c ? "selected" : ""}>${l}</option>`;
+    b.innerHTML = `<button data-a="ed" title="Type an exact price or add a note">${I.edit}<b>${fmtP(al.price, al.dec)}</b></button><select id="qC" aria-label="When">${o("cross", "Crossing", al.cond)}${o("up", "Crossing up", al.cond)}${o("down", "Crossing down", al.cond)}</select><select id="qR" aria-label="Repeat">${o("once", "Once", al.rep)}${o("every", "Every time", al.rep)}</select><button data-a="del" title="Delete alert" aria-label="Delete alert">${I.del}</button>`;
+    const ch = f => { const a = { ...D.alert[selA], ...f }; pushUndo(a, D.alert[selA]); put("alert", armNow(a)); drawAlerts(); redraw(); };
+    $("#qC").onchange = e => ch({ cond: e.target.value }); $("#qR").onchange = e => { ls.set("sc.alDef", JSON.stringify({ ...alDef(), rep: e.target.value })); ch({ rep: e.target.value }); };
+    b.onclick = e => { const k = e.target.closest("button")?.dataset.a; if (k === "ed") alertDlg({ edit: D.alert[selA] }); if (k === "del") delAlert(selA); }; return;
+  }
+  const d = sel && D.draw[sel]; b.hidden = !d || !!d.del; if (b.hidden) return;
+  const mine = live("alert").find(a => a.draw === d.id && a.on), pos = isPos(d), ex = ["trend", "channel", "rect"].includes(d.type);
   b.innerHTML = (pos ? `<button data-a="pos" title="Edit prices">${I.edit}<span>1:${posInfo(d).rr.toFixed(2)}</span></button>` : `<input type="color" value="${esc(d.col)}" aria-label="Colour"><select aria-label="${d.type === "text" ? "Text size" : "Thickness"}">${[1, 2, 3, 4].map(n => `<option ${n === d.w ? "selected" : ""}>${n}</option>`).join("")}</select>`) +
     (pos || ["text", "rect", "arrow"].includes(d.type) ? "" : `<button data-a="dash" aria-pressed="${!!d.dash}" title="Dashed">- -</button>`) + (ex ? `<button data-a="ext" aria-pressed="${!!d.ext}" title="Extend to the right">Extend</button>` : "") +
-    (d.type === "text" ? `<button data-a="txt" title="Edit text">${I.edit}</button>` : "") + (["text", "vline", "arrow"].includes(d.type) ? "" : `<button data-a="al" title="Add alert">${I.bell}Alert</button>`) + `<button data-a="del" title="Delete" aria-label="Delete">${I.del}</button>`;
+    (d.type === "text" ? `<button data-a="txt" title="Edit text">${I.edit}</button>` : "") + (["text", "vline", "arrow"].includes(d.type) ? "" : `<button data-a="al" aria-pressed="${!!mine}" title="${mine ? "Edit its alert" : "Add alert"}">${I.bell}${mine ? "Alert on" : "Alert"}</button>`) + `<button data-a="del" title="Delete" aria-label="Delete">${I.del}</button>`;
   const ch = f => { const was = clone(d); f(); keepStyle(d); commit(d, was); drawSel(); };
   const c = b.querySelector("input"), s = b.querySelector("select");
   if (c) c.onchange = () => ch(() => d.col = c.value); if (s) s.onchange = () => ch(() => d.w = +s.value);
-  b.onclick = e => { const a = e.target.closest("button")?.dataset.a; if (a === "dash") ch(() => d.dash = !d.dash); if (a === "ext") ch(() => d.ext = !d.ext); if (a === "txt") editText(d); if (a === "pos") posDlg(d); if (a === "al") alertDlg({ draw: d }); if (a === "del") delDraw(d.id); };
+  b.onclick = e => { const a = e.target.closest("button")?.dataset.a; if (a === "dash") ch(() => d.dash = !d.dash); if (a === "ext") ch(() => d.ext = !d.ext); if (a === "txt") editText(d); if (a === "pos") posDlg(d); if (a === "al") { if (mine) alertDlg({ edit: mine }); else if (pos) alertDlg({ draw: d }); else { const n = newAlert(null, d); n ? saveAlert(n) : toast("A vertical line has no price level to alert on"); } } if (a === "del") delDraw(d.id); };
 }
 async function editText(d) { const t = await askText(d.text); if (t) { const was = clone(d); d.text = t; commit(d, was); } }
 
@@ -1296,7 +1402,7 @@ function alertDlg({ draw, price, edit, note }) {
     const p = d ? null : +$("#aP").value; if (!d && !(p > 0)) { toast("Enter a price"); return; }
     const part = pos ? $("#aL").value : undefined, g = d ? geomOf(d, part) : { a: flat(p) }; if (!g) { toast("A vertical line has no price level to alert on"); return; }
     const o = { ...a, id: a.id || uid(), sym: s.id, name: s.name, feeds: s.feeds, dec: n, draw: d ? d.id : undefined, part, price: p, g, cond: $("#aC").value, rep: $("#aR").value, note: $("#aN").value.trim(), sound: $("#aS").checked, push: $("#aX").checked, url: location.protocol === "https:" ? redirectUri() : undefined, fired: a.fired || 0, ord: a.ord || Date.now() };
-    unlock(); put("alert", armNow(o)); closeDlg(); drawAlerts(); redraw(); toast(pocket().ok ? "Alert is on, also with the phone locked" : "Alert is on, but only while this app is open. Turn on pocket mode in the Alerts tab.", pocket().ok ? 3200 : 7000);
+    ls.set("sc.alDef", JSON.stringify({ rep: o.rep, sound: o.sound, push: o.push })); unlock(); pushUndo(o, edit); put("alert", armNow(o)); closeDlg(); drawAlerts(); if (!o.draw && o.sym === S.id) selectA(o.id); else drawSel(); redraw(); toast(pocket().ok ? "Alert is on, also with the phone locked" : "Alert is on, but only while this app is open. Turn on pocket mode in the Alerts tab.", pocket().ok ? 3200 : 7000);
     if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => { });
   };
 }
@@ -1308,7 +1414,7 @@ function what(a) {
 let stateReady = false;
 function checkSym(id) {
   if (!stateReady) return; const now = Date.now(), q = Q[id];
-  for (const a of live("alert")) if (a.sym === id && alertLive(a, now)) {
+  for (const a of live("alert")) if (a.sym === id && alertLive(a, now) && !(drag && drag.al && drag.al.id === a.id)) {
     const fresh = !(a.fired >= a.armed), h = checkAlert(a, q.bars, alertSince(a), fresh ? a.armP ?? undefined : undefined);
     if (h) fireLocal(a, h.level, q.last);
   }
@@ -1348,7 +1454,7 @@ function ringText(t, note, a, go) {
 }
 function drawRing() {
   $("#ringBox").innerHTML = rings.length ? `<div id="ring" role="alertdialog" aria-label="Alert"><div class="dlg"><div style="color:var(--ac);display:grid;place-items:center">${I.bell.replace("<svg", '<svg style="width:44px;height:44px"')}</div>${rings.slice(0, 5).map((r, i) => `<div class="${i ? "it" : ""}"><h2 style="${i ? "font-size:15px;margin:0" : ""}">${esc(r.t)}</h2>${r.note ? `<div>${esc(r.note)}</div>` : ""}<div class="sm">${new Date(r.at).toLocaleTimeString()}</div></div>`).join("")}<button class="btn p w" id="stop" style="margin-top:18px;padding:13px">${rings[0].go ? "Stop alarm and open chart" : "Stop alarm"}</button></div></div>` : "";
-  if (rings.length) { $("#stop").onclick = () => { const go = rings[0]?.go; rings = []; stopSiren(); document.title = "Steadfast Charts"; drawRing(); if (go && D.sym[go[0]] && !D.sym[go[0]].del) { ls.set("sc.strat", "rules"); tab = "an"; if (S.id !== go[0] || S.tf !== go[1]) { S.id = go[0]; S.tf = go[1]; load(); } drawSide(); analyze(); } }; $("#stop").focus(); }
+  if (rings.length) { $("#stop").onclick = () => { const go = rings[0]?.go; rings = []; stopSiren(); document.title = "Steadfast Charts"; drawRing(); if (go && D.sym[go[0]] && !D.sym[go[0]].del) { const cd = go[2] === "candle"; if (!cd) { ls.set("sc.strat", "rules"); tab = "an"; } if (S.id !== go[0] || S.tf !== go[1]) { S.id = go[0]; S.tf = go[1]; load(); } drawSide(); if (!cd) analyze(); } }; $("#stop").focus(); }
 }
 
 /* ---------- cloud watcher ---------- */
@@ -1365,13 +1471,13 @@ async function syncWatch() {
   const s = D.set;
   try {
     const alerts = Object.values(D.alert).filter(a => a.del ? a.u > Date.now() - 30 * 864e5 : a.g);
-    const setups = Object.values(D.setup).filter(a => !a.del || a.u > Date.now() - 30 * 864e5);
+    const setups = Object.values(D.setup).filter(a => (!a.del || a.u > Date.now() - 30 * 864e5) && (a.kind !== "candle" || wVer > 3)), v0 = wVer;
     const r = await wcall("/sync", { alerts, setups, push: { user: s.puUser, token: s.puToken, priority: s.puPrio, sound: s.puSound } });
-    wState = r.status || {}; wErr = ""; wVer = r.v || 1; wTested = r.tested || null;
-    for (const x of r.setups || []) { const a = D.setup[x.id]; if (!a || a.del || !(x.sig > (a.sig || 0))) continue; let m = {}; try { m = JSON.parse(x.last); } catch (e) { } a.sig = x.sig; a.last = m; put("setup", a); drawAlerts(); if (r.now - m.at < 12e4) ringText(m.title, m.text, a, [a.sym, a.tf]); }
+    wState = r.status || {}; wErr = ""; wVer = r.v || 1; wTested = r.tested || null; if (v0 < 4 && wVer > 3 && live("setup").some(a => a.kind === "candle")) queueWatch();
+    for (const x of r.setups || []) { const a = D.setup[x.id]; if (!a || a.del || !(x.sig > (a.sig || 0))) continue; let m = {}; try { m = JSON.parse(x.last); } catch (e) { } a.sig = x.sig; a.last = m; if (a.rep === "once" && setupDone(a)) a.on = false; put("setup", a); drawAlerts(); if (r.now - m.at < 12e4) ringText(m.title, m.text, a, [a.sym, a.tf, a.kind]); }
     for (const x of r.state) { const a = D.alert[x.id]; if (!a || a.del || !(x.fired > (a.fired || 0) + 1000) || x.fired < a.armed || (a.rep === "once" && a.fired >= a.armed)) continue; if (a.rep === "every" && x.fired - (a.fired || 0) < 6e4) continue; markFired(a, x.fired, x.price); if (r.now - x.fired < 12e4) ringUp(a, x.price); }
   } catch (e) { wErr = e.message; }
-  drawWState(); drawSetupCard(); drawPocket();
+  drawWState(); drawSetupCard(); drawPocket(); { const c = $("#cdCard"); if (c) c.outerHTML = candleCard(); }
 }
 function queueWatch() { clearTimeout(wT); wT = setTimeout(syncWatch, 700); }
 setInterval(syncWatch, 45000);
@@ -1379,7 +1485,7 @@ function wText() {
   if (!wUrl()) return "Not set up. Alerts work only while this app is open on some device.";
   if (wErr) return "Not connected: " + wErr; if (!wState) return "Connecting…";
   if (!wState.last) return "Connected, but it has not run yet. A new checker can take up to 15 minutes to start.";
-  return (Date.now() - wState.last > 24e4 ? "Connected, but the last check was " : "Working. Last check ") + ago(wState.last) + `, watching ${wState.alerts} price alert${wState.alerts === 1 ? "" : "s"}${wVer > 1 ? ` and ${wState.setups || 0} setup alert${wState.setups === 1 ? "" : "s"}` : ""}.` + (wVer < 2 ? "\nThe cloud code is an older version. For setup alerts, open pocket mode and use Copy code to update it." : "") + (wState.err ? "\nProblem: " + wState.err : "");
+  return (Date.now() - wState.last > 24e4 ? "Connected, but the last check was " : "Working. Last check ") + ago(wState.last) + `, watching ${wState.alerts} price alert${wState.alerts === 1 ? "" : "s"}${wVer > 1 ? ` and ${wState.setups || 0} setup or candle alert${wState.setups === 1 ? "" : "s"}` : ""}.` + (wVer < 2 ? "\nThe cloud code is an older version. For setup alerts, open pocket mode and use Copy code to update it." : "") + (wState.err ? "\nProblem: " + wState.err : "");
 }
 function drawWState() { const e = $("#wState"); if (e) e.textContent = wText(); }
 
@@ -2016,6 +2122,11 @@ function newKey() { if (!D.set.wKey) { D.set.wKey = Array.from(crypto.getRandomV
 function saveAddr(v) { // plain address, or the link copied from another device (address#key)
   v = v.trim(); if (v && !/^https?:/.test(v)) v = "https://" + v; const [u, k] = v.split("#"); setOpt({ wUrl: u.replace(/\/+$/, ""), ...(k && k.length >= 32 ? { wKey: k } : {}) }); return D.set.wUrl;
 }
+function repoUrl(v) { // accepts the repository page, a page inside it, or the github.io website address
+  v = v.trim().replace(/^(https?:\/\/)?(www\.)?/i, "");
+  const io = v.match(/^([\w-]+)\.github\.io\/([\w.-]+)/i), m = io || v.match(/^github\.com\/([\w-]+)\/([\w.-]+)/i);
+  return m ? `https://github.com/${m[1]}/${m[2].replace(/\.git$/i, "")}` : "";
+}
 function pocketDlg() {
   newKey(); const s = D.set;
   dlg("Pocket mode", `<p class="sm" style="margin:0 0 14px">iPhone stops every web app when the screen locks, so a small free program at Cloudflare watches your alerts instead, day and night, and rings your phone through Pushover. You set it up once. A PC is easier for step 2.</p>
@@ -2026,8 +2137,8 @@ function pocketDlg() {
 <div class="sec"><h3>4. Test it with the phone locked</h3><p>Press the button, lock your iPhone and put it in your pocket. It should ring within about a minute.</p><button class="btn p" id="pkTest">Start pocket test</button><p class="st" id="pkRes"></p><p class="sm" style="margin:8px 0 0">To hear it in silent mode, open the Pushover app's settings on your iPhone and turn on Critical Alerts for emergency priority.</p></div>`);
   drawPocket();
   const keys = () => { setOpt({ puUser: $("#kU").value.trim(), puToken: $("#kT").value.trim() }); queueWatch(); drawPocket(); }; $("#kU").onchange = $("#kT").onchange = keys;
-  $("#kR").onchange = e => ls.set("sc.repo", e.target.value.trim());
-  $("#kD").onclick = () => { const u = $("#kR").value.trim().replace(/\.git$|\/+$/g, ""); if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(u)) { toast("Paste your repository address first, for example https://github.com/yourname/charts-watcher-files", 5000); return; } ls.set("sc.repo", u); window.open("https://deploy.workers.cloudflare.com/?url=" + encodeURIComponent(u), "_blank", "noopener"); };
+  $("#kR").onchange = e => { const u = repoUrl(e.target.value); if (u) e.target.value = u; ls.set("sc.repo", e.target.value.trim()); };
+  $("#kD").onclick = () => { const u = repoUrl($("#kR").value); if (!u) { toast("This is not a GitHub repository address. It should look like https://github.com/yourname/charts-watcher-files", 6000); return; } $("#kR").value = u; ls.set("sc.repo", u); window.open("https://deploy.workers.cloudflare.com/?url=" + encodeURIComponent(u), "_blank", "noopener"); };
   $("#kC").onclick = copyWatcher;
   $("#kG").onclick = async () => { keys(); if (!$("#kA").value.trim()) { toast("Paste the Worker address first"); return; } $("#kA").value = saveAddr($("#kA").value); wState = null; wErr = ""; drawPocket(); await syncWatch(); if ($("#kA") && !$("#kL") && !wErr) pocketDlg(); };
   if ($("#kL")) $("#kL").onclick = async () => { const l = wUrl() + "#" + D.set.wKey; try { await navigator.clipboard.writeText(l); toast("Link copied. Paste it as the Worker address on your other device. Keep it private.", 6000); } catch (e) { prompt("Copy this link", l); } };
@@ -2045,6 +2156,28 @@ async function copyWatcher() { newKey(); const code = $("#watcherSrc").textConte
 /* ---------- setup alerts: all rules met ---------- */
 const suId = (id = S.id, tf = S.tf) => "su_" + id + "_" + tf;
 const suOn = () => { const a = D.setup[suId()]; return a && !a.del && a.on ? a : null; };
+/* ---- candle close alerts ---- */
+const cdId = (dir, id = S.id, tf = S.tf) => `cd_${id}_${tf}_${dir > 0 ? "up" : "down"}`;
+const cdOn = dir => { const a = D.setup[cdId(dir)]; return a && !a.del && a.on ? a : null; };
+const cdRep = () => ls.get("sc.cdRep") === "every" ? "every" : "once";
+const cdWord = a => a.dir > 0 ? "bullish" : "bearish";
+function setCandle(dir, on) {
+  unlock(); const s = sym(), id = cdId(dir), old = D.setup[id] || {}, w = dir > 0 ? "bullish" : "bearish";
+  if (on) put("setup", { id, kind: "candle", dir, rep: cdRep(), sym: s.id, name: s.name, feeds: s.feeds, dec: dec(), tf: S.tf, on: true, armed: Date.now(), sig: old.sig || 0, last: old.last, push: true, sound: true, ord: old.ord || Date.now(), url: location.protocol === "https:" ? redirectUri() : undefined });
+  else put("setup", { ...old, on: false });
+  if (on && "Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => { });
+  toast(on ? `You will be alerted when ${cdRep() === "once" ? "the next" : "each"} ${s.name} ${S.tf} candle closes ${w}` : `${w[0].toUpperCase() + w.slice(1)} candle alert is off`, 4000); drawAlerts();
+}
+function candleCard() {
+  const s = sym(); if (!s) return ""; const any = live("setup").some(a => a.kind === "candle" && a.on), p = pocket(), b = d => { const on = cdOn(d); return `<button class="btn cd ${d > 0 ? "u" : "d"}" data-cd="${d}" aria-pressed="${!!on}">${d > 0 ? "▲ Closes bullish" : "▼ Closes bearish"}${on ? '<small>On, tap to turn off</small>' : ""}</button>`; };
+  const warn = !any ? "" : !p.ok ? "Works only while this app is open, because pocket mode is not running." : wVer < 4 ? "To get candle alerts with the phone locked, your cloud checker needs one small update: replace worker.js in your charts-watcher-files repository. Until then they work only while this app is open." : "";
+  return `<div class="anv" id="cdCard"><b>Alert when a ${esc(s.name)} ${S.tf} candle closes</b><div class="cdr">${b(1)}${b(-1)}</div><div class="sm" style="display:flex;align-items:center;gap:8px">Ring <span class="seg"><button data-cr="once" aria-pressed="${cdRep() === "once"}">Once</button><button data-cr="every" aria-pressed="${cdRep() === "every"}">Every time</button></span></div>${warn ? `<div class="sm" style="margin-top:8px;color:var(--ac)">${warn}</div>` : ""}</div>`;
+}
+document.addEventListener("click", e => {
+  const c = e.target.closest("[data-cd]"), r = e.target.closest("[data-cr]");
+  if (c) setCandle(+c.dataset.cd, !cdOn(+c.dataset.cd));
+  if (r) { ls.set("sc.cdRep", r.dataset.cr); for (const d of [1, -1]) { const a = cdOn(d); if (a && a.rep !== r.dataset.cr) put("setup", { ...a, rep: r.dataset.cr, armed: Date.now() }); } drawAlerts(); }
+});
 const suDesc = a => `${HTF[a.tf] ? `${HTF[a.tf]} by ${a.dirm === "structure" ? "structure" : "EMA 8/33"}, ` : ""}${a.R}R target`;
 function setSetup(on) {
   unlock(); const s = sym(), id = suId(), old = D.setup[id] || {};
@@ -2071,7 +2204,7 @@ async function checkSetups() {
   } finally { suBusy = false; }
 }
 async function fireSetup(a, s) {
-  const m = { ...setupText(a, s), at: Date.now() }; a.sig = s.t; a.last = m; put("setup", a); clearTimeout(wT); ringText(m.title, m.text, a, [a.sym, a.tf]); drawAlerts(); drawSetupCard();
+  const m = { ...setupText(a, s), at: Date.now() }; a.sig = s.t; a.last = m; if (a.rep === "once") a.on = false; put("setup", a); clearTimeout(wT); ringText(m.title, m.text, a, [a.sym, a.tf, a.kind]); drawAlerts(); drawSetupCard();
   let known = false;
   if (watcherOn() && wVer > 1) try { known = (await wcall("/signal", { id: a.id, sig: s.t, last: m })).known; } catch (e) { }
   queueWatch();
@@ -2120,21 +2253,23 @@ $("#pane").addEventListener("click", e => {
   const u = e.target.closest("[data-su]");
   if (u) {
     const a = D.setup[u.dataset.id], k = u.dataset.su; if (!a) return;
+    if (k === "go" && a.kind === "candle") { if (a.sym !== S.id || a.tf !== S.tf) { S.id = a.sym; S.tf = a.tf; load(); } if (innerWidth < 760) { tab = null; drawSide(); } return; }
     if (k === "go") { tab = "an"; ls.set("sc.strat", "rules"); if (a.sym !== S.id || a.tf !== S.tf) { S.id = a.sym; S.tf = a.tf; load(); } drawSide(); return; }
     if (k === "tog") put("setup", a.on ? { ...a, on: false } : { ...a, on: true, armed: Date.now() }); if (k === "del") drop("setup", a.id); drawAlerts(); return;
   }
   const x = e.target.closest("[data-al]"); if (!x) return; const a = D.alert[x.dataset.id], k = x.dataset.al;
-  if (k === "go") { if (a.sym !== S.id) { S.id = a.sym; load().then(() => a.draw && select(a.draw)); } else if (a.draw) select(a.draw); if (innerWidth < 760) { tab = null; drawSide(); } return; }
-  if (k === "tog") { if (a.on) a.on = false; else armNow(a); put("alert", a); } if (k === "del") drop("alert", a.id); if (k === "edit") { alertDlg({ edit: a }); return; }
+  if (k === "go") { if (a.sym !== S.id) { S.id = a.sym; load().then(() => a.draw ? select(a.draw) : a.on && selectA(a.id)); } else if (a.draw) select(a.draw); else if (a.on) selectA(a.id); if (innerWidth < 760) { tab = null; drawSide(); } return; }
+  if (k === "tog") { if (a.on) a.on = false; else armNow(a); put("alert", a); } if (k === "del") { delAlert(a.id); return; } if (k === "edit") { alertDlg({ edit: a }); return; }
   drawAlerts(); redraw();
 });
 $("#pane").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches(".row[data-id]")) e.target.click(); });
 function drawAlerts() {
   drawTop(); if (tab !== "alerts") return; const U = live("setup"), L = live("alert").sort((a, b) => (b.on - a.on) || (b.fired - a.fired) || b.ord - a.ord);
-  $("#pane").innerHTML = `<button class="btn p w" id="newAl" style="margin-bottom:8px">New price alert</button>` + pocketHtml() + U.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-su="go" data-id="${a.id}"><div class="n">${esc(a.name)} ${a.tf} setup</div><small>All setup rules met. ${suDesc(a)}${a.last ? "<br>Last: " + esc(a.last.title.split(":")[0]) + ", " + ago(a.last.at) : ""}${a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-su="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-su="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") + (L.length ? L.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-al="go" data-id="${a.id}"><div class="n">${esc(a.name)}</div><small>${esc(what(a))}${a.note ? "<br>" + esc(a.note) : ""}${a.fired ? "<br>Triggered " + ago(a.fired) : a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-al="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-al="edit" data-id="${a.id}" title="Edit" aria-label="Edit">${I.edit}</button><button class="ic" data-al="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") : U.length ? "" : `<p class="sm" style="padding:8px">No alerts yet. Add a price alert here, or select a drawing and press Alert.</p>`);
-  $("#newAl").onclick = () => alertDlg({});
+  $("#pane").innerHTML = `<div class="bts" style="margin-bottom:8px;flex-wrap:nowrap"><button class="btn p" id="plAl" style="flex:1">Click on chart</button><button class="btn" id="newAl">Type a price</button></div>` + candleCard() + pocketHtml() + U.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-su="go" data-id="${a.id}"><div class="n">${esc(a.name)} ${a.tf} ${a.kind === "candle" ? "closes " + cdWord(a) : "setup"}</div><small>${a.kind === "candle" ? (a.rep === "once" ? "Rings once" : "Rings every time") : "All setup rules met. " + suDesc(a)}${a.last ? (a.kind === "candle" ? "<br>Last rang " : "<br>Last: " + esc(a.last.title.split(":")[0]) + ", ") + ago(a.last.at) : ""}${a.on ? "" : a.kind === "candle" && setupDone(a) ? "<br>Done" : "<br>Paused"}</small></div><button class="ic" data-su="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-su="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") + (L.length ? L.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-al="go" data-id="${a.id}"><div class="n">${esc(a.name)}</div><small>${esc(what(a))}${a.note ? "<br>" + esc(a.note) : ""}${a.fired ? "<br>Triggered " + ago(a.fired) : a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-al="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-al="edit" data-id="${a.id}" title="Edit" aria-label="Edit">${I.edit}</button><button class="ic" data-al="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") : U.length ? "" : `<p class="sm" style="padding:8px">No alerts yet. Press Click on chart, then click a price. You can drag the alert line up or down afterwards.</p>`);
+  $("#newAl").onclick = () => alertDlg({}); $("#plAl").onclick = () => { if (innerWidth < 760) { tab = null; drawSide(); } setTool("alert"); };
 }
 function drawTop() {
+  if (selA && !(D.alert[selA] && !D.alert[selA].del && D.alert[selA].on)) select(null);
   const n = live("alert").concat(live("setup")).filter(a => a.on).length;
   $("#symBtn").innerHTML = esc(sym()?.name || "Symbols") + I.dn; $("#indBtn").innerHTML = I.ind + '<span class="lb">Averages</span>';
   $("#alBtn").innerHTML = I.bell + '<span class="lb">Alerts</span>' + (n ? `<span class="badge">${n}</span>` : ""); $("#setBtn").innerHTML = I.gear; $("#anBtn").innerHTML = I.an + '<span class="lb">Analysis</span>'; $("#btBtn").innerHTML = I.bt + '<span class="lb">Backtest</span>';
