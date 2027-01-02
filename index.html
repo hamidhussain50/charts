@@ -351,6 +351,7 @@ const lastClosed = (tf, now) => tf === "1w" ? mondayOf(now) - TFMS[tf] : Math.fl
 /* null = the closed candle has not arrived yet. ok = tell the person now. */
 async function setupSignal(a, now) {
   if (a.kind === "candle") return candleSignal(a, now);
+  if (a.kind === "conf") return confSignal(a, now);
   const T = TFMS[a.tf], want = lastClosed(a.tf, now), H = HTF[a.tf]; let bars, feed, err;
   for (const f of a.feeds) { try { bars = await fetchBars(f, a.tf, 300); feed = f; if (bars.length >= 120) break; } catch (e) { err = e; } }
   if (!bars) throw err || new Error("no prices");
@@ -375,8 +376,33 @@ async function candleSignal(a, now) {
   const dir = Math.sign(b.c - b.o);
   return { t: want, price: bars[bars.length - 1].c, candle: b, ok: dir === a.dir && now - want - T <= Math.min(T, 9e5) };
 }
+/* Confirmed entry: price comes to the area (hi..lo), then the first candle that closes in the plan's direction is the entry.
+   Without a stop of its own, the plan uses the low (long) or high (short) made since the area was reached. */
+function confLevels(a, close, ext) { const e = close, s = a.sl || ext, r = (e - s) * a.dir; return { e, s, t: a.tp || (r > 0 && a.tr ? +(e + a.dir * a.tr * r).toFixed(a.dec) : 0) }; }
+async function confSignal(a, now) {
+  const T = TFMS[a.tf], want = lastClosed(a.tf, now), f = a.feeds[0], n = Math.min(1000, Math.ceil((now - a.armed) / T) + 3), all = await fetchBars(f, a.tf, n);
+  const bars = all.filter(b => b.t + T > a.armed && b.t + T <= now); if (!bars.length || bars[bars.length - 1].t < want) return null;
+  let ref = a.p0, on = false, ext = 0;
+  for (const b of bars) {
+    let lo = b.l, hi = b.h;
+    if (b.t < a.armed && lo <= a.hi && hi >= a.lo) { // this candle was already running when the plan was saved: look only at what came after
+let x = []; const end = b.t + T; for (const q of T > 144e5 ? ["5m", "1h"] : ["1m", "15m"]) { const Z = TFMS[q]; x = (await fetchBars(f, q, Math.min(1000, Math.ceil((end - a.armed) / Z) + 1), end)).filter(y => y.t > a.armed - Z && y.t < end); if (x.length) break; }
+      lo = Math.min(b.c, ...x.map(y => y.l)); hi = Math.max(b.c, ...x.map(y => y.h));
+    } else if (b.t < a.armed) { lo = hi = b.c; }
+    lo = Math.min(lo, ref); hi = Math.max(hi, ref); ref = b.c;
+    if (!on && lo <= a.hi && hi >= a.lo) on = true; if (!on) continue;
+    ext = a.dir > 0 ? Math.min(ext || lo, lo) : Math.max(ext, hi);
+    if (a.sl && (a.dir > 0 ? lo <= a.sl : hi >= a.sl)) return { t: want, ok: false, dead: true };
+    if (Math.sign(b.c - b.o) === a.dir) return { t: want, price: all[all.length - 1].c, candle: b, ...confLevels(a, b.c, ext), ok: b.t === want && now - want - T <= Math.min(T, 9e5) };
+  }
+  return { t: want, ok: false, touched: on };
+}
 const setupDone = a => a.rep === "once" && a.sig > 0 && a.sig + TFMS[a.tf] > a.armed; // an "once" alert that has already rung
 function setupText(a, s) {
+  if (a.kind === "conf") {
+    const f = p => fmtP(p, a.dec), L = a.dir > 0;
+    return { title: `${L ? "LONG" : "SHORT"} ${a.name} confirmed on ${a.tf}`, text: `Price came to your area and the ${a.tf} candle closed ${L ? "bullish" : "bearish"}.\nEntry near ${f(s.e)}\nStop ${f(s.s)}${a.sl ? "" : ` (${L ? "low" : "high"} made in your area)`}${s.t ? `\nTarget ${f(s.t)}${a.tp ? "" : ` (${a.tr}R)`}` : ""}\nPrice now ${f(s.price)}` };
+  }
   if (a.kind === "candle") {
     const b = s.candle, f = p => fmtP(p, a.dec);
     return { title: `${a.name} ${a.tf} candle closed ${a.dir > 0 ? "BULLISH" : "BEARISH"}`, text: `Open ${f(b.o)}, close ${f(b.c)} (${b.c >= b.o ? "+" : ""}${((b.c / b.o - 1) * 100).toFixed(2)}%)\nHigh ${f(b.h)}, low ${f(b.l)}\nPrice now ${f(s.price)}` };
@@ -507,7 +533,7 @@ export default {
         await env.DB.prepare("DELETE FROM setups WHERE json_extract(j,'$.del')=1 AND u<?").bind(Date.now() - 60 * 864e5).run();
         const su = (await env.DB.prepare("SELECT id,sig,last FROM setups WHERE sig>0 AND last IS NOT NULL").all()).results;
         const { results } = await env.DB.prepare("SELECT id,fired,price FROM alerts WHERE fired>0").all();
-        return reply({ ok: true, v: 4, now: Date.now(), setups: su, state: results, status: await getMeta(env.DB, "status"), tested: await getMeta(env.DB, "tested") });
+        return reply({ ok: true, v: 5, now: Date.now(), setups: su, state: results, status: await getMeta(env.DB, "status"), tested: await getMeta(env.DB, "tested") });
       }
       if (path === "/fire") {
         const r = await env.DB.prepare("SELECT * FROM alerts WHERE id=?").bind(String(b.id)).first();
@@ -697,6 +723,7 @@ const lastClosed = (tf, now) => tf === "1w" ? mondayOf(now) - TFMS[tf] : Math.fl
 /* null = the closed candle has not arrived yet. ok = tell the person now. */
 async function setupSignal(a, now) {
   if (a.kind === "candle") return candleSignal(a, now);
+  if (a.kind === "conf") return confSignal(a, now);
   const T = TFMS[a.tf], want = lastClosed(a.tf, now), H = HTF[a.tf]; let bars, feed, err;
   for (const f of a.feeds) { try { bars = await fetchBars(f, a.tf, 300); feed = f; if (bars.length >= 120) break; } catch (e) { err = e; } }
   if (!bars) throw err || new Error("no prices");
@@ -721,8 +748,33 @@ async function candleSignal(a, now) {
   const dir = Math.sign(b.c - b.o);
   return { t: want, price: bars[bars.length - 1].c, candle: b, ok: dir === a.dir && now - want - T <= Math.min(T, 9e5) };
 }
+/* Confirmed entry: price comes to the area (hi..lo), then the first candle that closes in the plan's direction is the entry.
+   Without a stop of its own, the plan uses the low (long) or high (short) made since the area was reached. */
+function confLevels(a, close, ext) { const e = close, s = a.sl || ext, r = (e - s) * a.dir; return { e, s, t: a.tp || (r > 0 && a.tr ? +(e + a.dir * a.tr * r).toFixed(a.dec) : 0) }; }
+async function confSignal(a, now) {
+  const T = TFMS[a.tf], want = lastClosed(a.tf, now), f = a.feeds[0], n = Math.min(1000, Math.ceil((now - a.armed) / T) + 3), all = await fetchBars(f, a.tf, n);
+  const bars = all.filter(b => b.t + T > a.armed && b.t + T <= now); if (!bars.length || bars[bars.length - 1].t < want) return null;
+  let ref = a.p0, on = false, ext = 0;
+  for (const b of bars) {
+    let lo = b.l, hi = b.h;
+    if (b.t < a.armed && lo <= a.hi && hi >= a.lo) { // this candle was already running when the plan was saved: look only at what came after
+let x = []; const end = b.t + T; for (const q of T > 144e5 ? ["5m", "1h"] : ["1m", "15m"]) { const Z = TFMS[q]; x = (await fetchBars(f, q, Math.min(1000, Math.ceil((end - a.armed) / Z) + 1), end)).filter(y => y.t > a.armed - Z && y.t < end); if (x.length) break; }
+      lo = Math.min(b.c, ...x.map(y => y.l)); hi = Math.max(b.c, ...x.map(y => y.h));
+    } else if (b.t < a.armed) { lo = hi = b.c; }
+    lo = Math.min(lo, ref); hi = Math.max(hi, ref); ref = b.c;
+    if (!on && lo <= a.hi && hi >= a.lo) on = true; if (!on) continue;
+    ext = a.dir > 0 ? Math.min(ext || lo, lo) : Math.max(ext, hi);
+    if (a.sl && (a.dir > 0 ? lo <= a.sl : hi >= a.sl)) return { t: want, ok: false, dead: true };
+    if (Math.sign(b.c - b.o) === a.dir) return { t: want, price: all[all.length - 1].c, candle: b, ...confLevels(a, b.c, ext), ok: b.t === want && now - want - T <= Math.min(T, 9e5) };
+  }
+  return { t: want, ok: false, touched: on };
+}
 const setupDone = a => a.rep === "once" && a.sig > 0 && a.sig + TFMS[a.tf] > a.armed; // an "once" alert that has already rung
 function setupText(a, s) {
+  if (a.kind === "conf") {
+    const f = p => fmtP(p, a.dec), L = a.dir > 0;
+    return { title: `${L ? "LONG" : "SHORT"} ${a.name} confirmed on ${a.tf}`, text: `Price came to your area and the ${a.tf} candle closed ${L ? "bullish" : "bearish"}.\nEntry near ${f(s.e)}\nStop ${f(s.s)}${a.sl ? "" : ` (${L ? "low" : "high"} made in your area)`}${s.t ? `\nTarget ${f(s.t)}${a.tp ? "" : ` (${a.tr}R)`}` : ""}\nPrice now ${f(s.price)}` };
+  }
   if (a.kind === "candle") {
     const b = s.candle, f = p => fmtP(p, a.dec);
     return { title: `${a.name} ${a.tf} candle closed ${a.dir > 0 ? "BULLISH" : "BEARISH"}`, text: `Open ${f(b.o)}, close ${f(b.c)} (${b.c >= b.o ? "+" : ""}${((b.c / b.o - 1) * 100).toFixed(2)}%)\nHigh ${f(b.h)}, low ${f(b.l)}\nPrice now ${f(s.price)}` };
@@ -1486,10 +1538,11 @@ function ringText(t, note, a, go) {
 }
 function drawRing() {
   $("#ringBox").innerHTML = rings.length ? `<div id="ring" role="alertdialog" aria-label="Alert"><div class="dlg"><div style="color:var(--ac);display:grid;place-items:center">${I.bell.replace("<svg", '<svg style="width:44px;height:44px"')}</div>${rings.slice(0, 5).map((r, i) => `<div class="${i ? "it" : ""}"><h2 style="${i ? "font-size:15px;margin:0" : ""}">${esc(r.t)}</h2>${r.note ? `<div>${esc(r.note)}</div>` : ""}<div class="sm">${new Date(r.at).toLocaleTimeString()}</div></div>`).join("")}<button class="btn p w" id="stop" style="margin-top:18px;padding:13px">${rings[0].go ? "Stop alarm and open chart" : "Stop alarm"}</button></div></div>` : "";
-  if (rings.length) { $("#stop").onclick = () => { const go = rings[0]?.go; rings = []; stopSiren(); document.title = "Steadfast Charts"; drawRing(); if (go && D.sym[go[0]] && !D.sym[go[0]].del) { const cd = go[2] === "candle"; if (!cd) { ls.set("sc.strat", "rules"); tab = "an"; } if (S.id !== go[0] || S.tf !== go[1]) { S.id = go[0]; S.tf = go[1]; load(); } drawSide(); if (!cd) analyze(); } }; $("#stop").focus(); }
+  if (rings.length) { $("#stop").onclick = () => { const go = rings[0]?.go; rings = []; stopSiren(); document.title = "Steadfast Charts"; drawRing(); if (go && D.sym[go[0]] && !D.sym[go[0]].del) { const cd = !!go[2]; if (!cd) { ls.set("sc.strat", "rules"); tab = "an"; } if (S.id !== go[0] || S.tf !== go[1]) { S.id = go[0]; S.tf = go[1]; load(); } drawSide(); if (!cd) analyze(); } }; $("#stop").focus(); }
 }
 
 /* ---------- cloud watcher ---------- */
+const needV = a => a.kind === "conf" ? 5 : a.kind === "candle" ? 4 : 0; // oldest checker that understands it
 let wState = null, wErr = "", wT = 0, wVer = 0, wTested = null;
 const wUrl = () => D.set.wUrl.trim().replace(/\/+$/, "");
 const watcherOn = () => !!(wUrl() && wState && !wErr);
@@ -1503,9 +1556,9 @@ async function syncWatch() {
   const s = D.set;
   try {
     const alerts = Object.values(D.alert).filter(a => a.del ? a.u > Date.now() - 30 * 864e5 : a.g);
-    const setups = Object.values(D.setup).filter(a => (!a.del || a.u > Date.now() - 30 * 864e5) && (a.kind !== "candle" || wVer > 3)), v0 = wVer;
+    const setups = Object.values(D.setup).filter(a => (!a.del || a.u > Date.now() - 30 * 864e5) && wVer >= needV(a)), v0 = wVer;
     const r = await wcall("/sync", { alerts, setups, push: { user: s.puUser, token: s.puToken, priority: s.puPrio, sound: s.puSound } });
-    wState = r.status || {}; wErr = ""; wVer = r.v || 1; wTested = r.tested || null; if (v0 < 4 && wVer > 3 && live("setup").some(a => a.kind === "candle")) queueWatch();
+    wState = r.status || {}; wErr = ""; wVer = r.v || 1; wTested = r.tested || null; if (live("setup").some(a => v0 < needV(a) && wVer >= needV(a))) queueWatch();
     for (const x of r.setups || []) { const a = D.setup[x.id]; if (!a || a.del || !(x.sig > (a.sig || 0))) continue; let m = {}; try { m = JSON.parse(x.last); } catch (e) { } a.sig = x.sig; a.last = m; if (a.rep === "once" && setupDone(a)) a.on = false; put("setup", a); drawAlerts(); if (r.now - m.at < 12e4) ringText(m.title, m.text, a, [a.sym, a.tf, a.kind]); }
     for (const x of r.state) { const a = D.alert[x.id]; if (!a || a.del || !(x.fired > (a.fired || 0) + 1000) || x.fired < a.armed || (a.rep === "once" && a.fired >= a.armed)) continue; if (a.rep === "every" && x.fired - (a.fired || 0) < 6e4) continue; markFired(a, x.fired, x.price); if (r.now - x.fired < 12e4) ringUp(a, x.price); }
   } catch (e) { wErr = e.message; }
@@ -2288,7 +2341,8 @@ $("#pane").addEventListener("click", e => {
   const u = e.target.closest("[data-su]");
   if (u) {
     const a = D.setup[u.dataset.id], k = u.dataset.su; if (!a) return;
-    if (k === "go" && a.kind === "candle") { if (a.sym !== S.id || a.tf !== S.tf) { S.id = a.sym; S.tf = a.tf; load(); } if (innerWidth < 760) { tab = null; drawSide(); } return; }
+    if (k === "go" && a.kind === "conf" && D.plan[a.plan] && !D.plan[a.plan].del) { planView(a.plan); return; }
+    if (k === "go" && a.kind) { if (a.sym !== S.id || a.tf !== S.tf) { S.id = a.sym; S.tf = a.tf; load(); } if (innerWidth < 760) { tab = null; drawSide(); } return; }
     if (k === "go") { tab = "an"; ls.set("sc.strat", "rules"); if (a.sym !== S.id || a.tf !== S.tf) { S.id = a.sym; S.tf = a.tf; load(); } drawSide(); return; }
     if (k === "tog") put("setup", a.on ? { ...a, on: false } : { ...a, on: true, armed: Date.now() }); if (k === "del") drop("setup", a.id); drawAlerts(); return;
   }
@@ -2300,7 +2354,7 @@ $("#pane").addEventListener("click", e => {
 $("#pane").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches(".row[data-id]")) e.target.click(); });
 function drawAlerts() {
   drawTop(); if (tab !== "alerts") return; const U = live("setup"), L = live("alert").sort((a, b) => (b.on - a.on) || (b.fired - a.fired) || b.ord - a.ord);
-  $("#pane").innerHTML = `<div class="bts" style="margin-bottom:8px;flex-wrap:nowrap"><button class="btn p" id="plAl" style="flex:1">Click on chart</button><button class="btn" id="newAl">Type a price</button></div>` + candleCard() + pocketHtml() + U.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-su="go" data-id="${a.id}"><div class="n">${esc(a.name)} ${a.tf} ${a.kind === "candle" ? "closes " + cdWord(a) : "setup"}</div><small>${a.kind === "candle" ? (a.rep === "once" ? "Rings once" : "Rings every time") : "All setup rules met. " + suDesc(a)}${a.last ? (a.kind === "candle" ? "<br>Last rang " : "<br>Last: " + esc(a.last.title.split(":")[0]) + ", ") + ago(a.last.at) : ""}${a.on ? "" : a.kind === "candle" && setupDone(a) ? "<br>Done" : "<br>Paused"}</small></div><button class="ic" data-su="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-su="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") + (L.length ? L.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-al="go" data-id="${a.id}"><div class="n">${esc(a.name)}</div><small>${esc(what(a))}${a.note ? "<br>" + esc(a.note) : ""}${a.fired ? "<br>Triggered " + ago(a.fired) : a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-al="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-al="edit" data-id="${a.id}" title="Edit" aria-label="Edit">${I.edit}</button><button class="ic" data-al="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") : U.length ? "" : `<p class="sm" style="padding:8px">No alerts yet. Press Click on chart, then click a price. You can drag the alert line up or down afterwards.</p>`);
+  $("#pane").innerHTML = `<div class="bts" style="margin-bottom:8px;flex-wrap:nowrap"><button class="btn p" id="plAl" style="flex:1">Click on chart</button><button class="btn" id="newAl">Type a price</button></div>` + candleCard() + pocketHtml() + U.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-su="go" data-id="${a.id}"><div class="n">${esc(a.name)} ${a.tf} ${a.kind === "candle" ? "closes " + cdWord(a) : a.kind === "conf" ? (a.dir > 0 ? "LONG" : "SHORT") + " entry" : "setup"}</div><small>${a.kind === "conf" ? `From my journal: price in ${fmtP(a.lo, a.dec)}${a.hi !== a.lo ? " – " + fmtP(a.hi, a.dec) : ""}, then a ${a.tf} ${cdWord(a)} close` : a.kind === "candle" ? (a.rep === "once" ? "Rings once" : "Rings every time") : "All setup rules met. " + suDesc(a)}${a.last ? (a.kind ? "<br>Last rang " : "<br>Last: " + esc(a.last.title.split(":")[0]) + ", ") + ago(a.last.at) : ""}${a.on ? "" : a.kind && setupDone(a) ? "<br>Done" : "<br>Paused"}</small></div><button class="ic" data-su="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-su="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") + (L.length ? L.map(a => `<div class="row ${a.on ? "" : "off"}"><div class="g" data-al="go" data-id="${a.id}"><div class="n">${esc(a.name)}</div><small>${esc(what(a))}${a.note ? "<br>" + esc(a.note) : ""}${a.fired ? "<br>Triggered " + ago(a.fired) : a.on ? "" : "<br>Paused"}</small></div><button class="ic" data-al="tog" data-id="${a.id}" title="${a.on ? "Pause" : "Turn on again"}" aria-label="${a.on ? "Pause" : "Turn on again"}">${a.on ? I.pause : I.play}</button><button class="ic" data-al="edit" data-id="${a.id}" title="Edit" aria-label="Edit">${I.edit}</button><button class="ic" data-al="del" data-id="${a.id}" title="Delete" aria-label="Delete">${I.del}</button></div>`).join("") : U.length ? "" : `<p class="sm" style="padding:8px">No alerts yet. Press Click on chart, then click a price. You can drag the alert line up or down afterwards.</p>`);
   $("#newAl").onclick = () => alertDlg({}); $("#plAl").onclick = () => { if (innerWidth < 760) { tab = null; drawSide(); } setTool("alert"); };
 }
 function drawTop() {
@@ -2394,17 +2448,26 @@ function openSettings() {
 const BASIS = ["EMA 8/33 trend", "EMA 33 pullback", "4h direction", "Liquidity sweep", "Structure break", "Support / resistance", "Order block / FVG", "Trend line", "Candle confirmation"];
 const WHYBAD = ["Wrong direction", "Against the 4h", "Level was weak", "Too early, no confirmation", "Stop too tight", "Target too far", "News move"], WHYOK = ["Level held well", "With the 4h direction", "Waited for confirmation", "Good entry", "Good target"];
 const CONF = ["", "Low", "Medium", "High"], OKT = { ok: "Correct", part: "Partly", bad: "Wrong", none: "Never triggered" }, TOOK = { yes: "Taken as planned", chg: "Taken, but changed", no: "Not taken" };
-const EXE = { conf: "With confidence", late: "Hesitated, entered late", early: "Closed too early" }, MISS = { hes: "Hesitated and missed it", away: "Was away or busy", skip: "Chose to skip" };
+const EXE = { conf: "With confidence", noc: "Entered before confirmation", late: "Hesitated, entered late", early: "Closed too early" }, MISS = { nc: "No confirmation came", hes: "Hesitated and missed it", away: "Was away or busy", skip: "Chose to skip" };
+const but = (o, k) => Object.fromEntries(Object.entries(o).filter(e => e[0] !== k));
 const trk = p => D.trk[p.id] && !D.trk[p.id].del ? D.trk[p.id] : { id: p.id, st: "wait", chk: p.at, ref: p.p0, lv: [] };
-const rrOf = p => p.entry && p.sl && p.tp ? Math.abs(p.tp - p.entry) / Math.abs(p.entry - p.sl) : 0;
+/* p.cf = confirmed entry: my area is p.hi..p.lo, and the real entry, stop and target are known only after the confirming candle (kept in D.trk) */
+const lvOf = p => { if (!p.cf) return { entry: p.entry, sl: p.sl, tp: p.tp }; const k = trk(p); return k.e ? { entry: k.e, sl: k.s, tp: k.tg } : { entry: 0, sl: p.sl, tp: p.tp }; };
+const rr0 = p => p.entry && p.sl && p.tp ? Math.abs(p.tp - p.entry) / Math.abs(p.entry - p.sl) : 0;
+const rrOf = p => rr0(lvOf(p)) || (p.cf && !p.tp ? p.tr || 0 : 0);
+const areaT = p => p.hi === p.lo ? fmtP(p.hi, p.dec) : `${fmtP(p.lo, p.dec)} – ${fmtP(p.hi, p.dec)}`, bb = p => p.dir > 0 ? "bullish" : "bearish";
 const dirT = p => p.dir > 0 ? "LONG" : p.dir < 0 ? "SHORT" : "WATCH", dirC = p => p.dir > 0 ? "var(--up)" : p.dir < 0 ? "var(--dn)" : "#58657a";
 const jDate = t => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, ...(D.set.tz === "utc" ? { timeZone: "UTC" } : {}) });
 const planR = p => { const k = trk(p); return k.st === "tp" && rrOf(p) ? rrOf(p) : k.st === "sl" ? -1 : null; };
-const needRev = p => { const s = trk(p).st; return !p.rev && (["tp", "sl", "ran", "lvl"].includes(s) || (s === "in" && !p.sl && !p.tp)); };
-const grp = p => p.rev ? "done" : needRev(p) ? "rev" : trk(p).st === "in" ? "run" : "wait";
+const needRev = p => { const s = trk(p).st; return !p.rev && (["tp", "sl", "ran", "lvl", "inv"].includes(s) || (s === "in" && !lvOf(p).sl && !lvOf(p).tp)); };
+const grp = p => p.rev ? "done" : needRev(p) ? "rev" : trk(p).st === "in" ? "run" : trk(p).st === "area" ? "area" : "wait";
 const fR = r => (r > 0 ? "+" : "") + r.toFixed(Math.abs(r) < 10 ? 1 : 0) + "R";
 function stText(p) {
   const k = trk(p), at = t => t ? " on " + jDate(t) : "";
+  if (p.cf) {
+    const a = `Price came to your area${at(k.aT)}`, c = `${a}. The ${p.ctf} candle closed ${bb(p)}${at(k.inT)} and confirmed your entry near ${fmtP(k.e || 0, p.dec)}`;
+    return { wait: "Price has not come to your area yet.", area: `${a}. Waiting for a ${p.ctf} candle to close ${bb(p)}.`, inv: `${a}, but broke your stop level${at(k.outT)} before any ${p.ctf} candle closed ${bb(p)}. No entry was confirmed.`, ran: `Price went to your target${at(k.outT)} without coming to your area.`, in: `${c}.${k.s || k.tg ? " Stop and target are not reached yet." : ""}`, tp: `${c}. Your target came first${at(k.outT)}.`, sl: `${c}. Your stop came first${at(k.outT)}.${k.amb ? " Both were touched inside one candle, so the stop is assumed." : ""}` }[k.st];
+  }
   return k.st === "tp" ? `Price reached your entry${at(k.inT)}, then your target first${at(k.outT)}.` : k.st === "sl" ? `Price reached your entry${at(k.inT)}, then your stop first${at(k.outT)}.${k.amb ? " Both were touched inside one candle, so the stop is assumed." : ""}`
     : k.st === "ran" ? `Price went to your target${at(k.outT)} without coming to your entry.` : k.st === "in" ? `Price reached your entry${at(k.inT)}.${p.sl || p.tp ? " Stop and target are not reached yet." : ""}`
     : k.st === "lvl" ? `Price reached ${k.lv.filter(Boolean).length} of your ${p.lv.length} key level${p.lv.length > 1 ? "s" : ""}, first${at(Math.min(...k.lv.filter(Boolean)))}.` : p.dir ? "Price has not reached your entry yet." : p.lv.length ? "Price has not reached your key levels yet." : "No levels to follow. Review it whenever you are ready.";
@@ -2424,32 +2487,48 @@ async function barsAfter(p) { // the chart's own candles from the analysis until
   return out.filter(b => b.t >= from);
 }
 function jPic(cv, p, after) {
+  const V = lvOf(p);
   const W = cv.clientWidth, H = cv.clientHeight, r = devicePixelRatio || 1; if (!W) return; cv.width = W * r; cv.height = H * r; const c = cv.getContext("2d"); c.scale(r, r);
   const A = unpack(p.snap), Z = (Array.isArray(after) ? after : unpack(after)).filter(b => !A.length || b.t >= A.at(-1).t), bars = (Z.length && A.length && Z[0].t === A.at(-1).t ? A.slice(0, -1) : A).concat(Z); if (!bars.length) return;
   const T = TFMS[p.tf], n = bars.length, xs = bars.map(b => b.t), w = (W - 62) / (n + 4), idx = t => { if (t <= xs[0]) return (t - xs[0]) / T; if (t >= xs[n - 1]) return n - 1 + (t - xs[n - 1]) / T; let a = 0, z = n - 1; while (z - a > 1) { const m = (a + z) >> 1; xs[m] <= t ? a = m : z = m; } return a + (t - xs[a]) / (xs[z] - xs[a]); };
-  let lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h)); const sp = hi - lo || 1; for (const v of [p.entry, p.sl, p.tp, ...p.lv.flatMap(l => [l.p, l.q])]) if (v && v > lo - sp && v < hi + sp) { lo = Math.min(lo, v); hi = Math.max(hi, v); } const pad = (hi - lo) * .07; lo -= pad; hi += pad;
+  let lo = Math.min(...bars.map(b => b.l)), hi = Math.max(...bars.map(b => b.h)); const sp = hi - lo || 1; for (const v of [V.entry, V.sl, V.tp, p.hi, p.lo, ...p.lv.flatMap(l => [l.p, l.q])]) if (v && v > lo - sp && v < hi + sp) { lo = Math.min(lo, v); hi = Math.max(hi, v); } const pad = (hi - lo) * .07; lo -= pad; hi += pad;
   const y = v => (hi - v) / (hi - lo) * H, x = i => (i + .5) * w;
   c.fillStyle = css("--bg"); c.fillRect(0, 0, W, H); c.save(); c.beginPath(); c.rect(0, 0, W - 56, H); c.clip(); c.font = "11px system-ui,sans-serif"; c.textBaseline = "middle"; c.lineJoin = "round";
   const x0 = x(idx(p.at)); if (Z.length > 1) { c.fillStyle = rgba(css("--ac"), .07); c.fillRect(x0, 0, W, H); }
   for (let i = 0; i < n; i++) { const b = bars[i], u = b.c >= b.o, q = x(i); c.strokeStyle = c.fillStyle = css(u ? "--up" : "--dn"); c.lineWidth = 1; c.beginPath(); c.moveTo(q, y(b.h)); c.lineTo(q, y(b.l)); c.stroke(); const bw = Math.max(1, w * .68); c.fillRect(q - bw / 2, Math.min(y(b.o), y(b.c)), bw, Math.max(1, Math.abs(y(b.o) - y(b.c)))); }
+  if (p.cf) { c.fillStyle = rgba(css(p.dir > 0 ? "--up" : "--dn"), .2); c.fillRect(x0, y(p.hi) - 1, W, Math.max(2, y(p.lo) - y(p.hi) + 2)); }
   PX = { x: t => x(idx(t)), y, dec: p.dec }; try { paintDraws(c, (p.draws || []).filter(d => !(isPos(d) && p.dir)), { x0: 0, w }, W - 56, new Set()); } finally { PX = null; }
   c.strokeStyle = css("--ac"); c.lineWidth = 1; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x0, 0); c.lineTo(x0, H); c.stroke(); c.restore();
-  const tags = [[p.tp, "--up", "Target"], [p.sl, "--dn", "Stop"], [p.entry, "--ac", "Entry"]].filter(t => t[0]); c.font = "10.5px system-ui,sans-serif"; c.textBaseline = "middle";
+  const tags = [[V.tp, "--up", "Target"], [V.sl, "--dn", "Stop"], [V.entry, "--ac", "Entry"], [!V.entry && p.hi, "--ac", "My area"]].filter(t => t[0]); c.font = "10.5px system-ui,sans-serif"; c.textBaseline = "middle";
   for (const [v, col, t] of tags) { const q = y(v); if (q < 0 || q > H) continue; c.strokeStyle = c.fillStyle = css(col); c.lineWidth = 1.2; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(x0, q); c.lineTo(W - 56, q); c.stroke(); c.setLineDash([]); c.fillRect(W - 56, q - 8, 56, 16); c.fillStyle = col === "--ac" ? css("--acT") : "#fff"; c.textAlign = "center"; c.fillText(t, W - 28, q + .5); c.textAlign = "left"; }
-  const k = trk(p); for (const [t, v] of [[k.inT, p.entry], [k.outT, k.st === "sl" ? p.sl : p.tp]]) if (t && v) { c.fillStyle = css("--tx"); c.strokeStyle = css("--bg"); c.lineWidth = 1.5; c.beginPath(); c.arc(x(idx(t)), y(v), 4, 0, 7); c.fill(); c.stroke(); }
+  const k = trk(p); for (const [t, v] of [[k.inT, V.entry], [k.outT, k.st === "sl" || k.st === "inv" ? V.sl : V.tp]]) if (t && v) { c.fillStyle = css("--tx"); c.strokeStyle = css("--bg"); c.lineWidth = 1.5; c.beginPath(); c.arc(x(idx(t)), y(v), 4, 0, 7); c.fill(); c.stroke(); }
 }
 
 /* ---- following the price ---- */
-async function since(feed, from) {
+async function since(feed, from, maxT = Infinity) {
   const now = Date.now();
-  for (const [tf, max] of [["1m", 1000], ["5m", 4500], ["1h", 5000], ["1d", 4000]]) {
-    const T = TFMS[tf]; if ((now - from) / T > max) continue; let out = [], e;
+  for (const [tf, max] of [["1m", 1000], ["5m", 4500], ["15m", 4900], ["1h", 5000], ["1d", 4000]]) {
+    const T = TFMS[tf]; if (T > maxT) continue; if ((now - from) / T > max) continue; let out = [], e;
     for (let i = 0; i < 6; i++) { const r = (await fetchBars(feed, tf, 1000, e)).filter(b => !out.length || b.t < out[0].t); if (!r.length) break; out = r.concat(out); if (out[0].t <= from) break; e = out[0].t; }
     if (!out.length || out[0].t > from + 3 * T) continue;
     return { T, bars: out.filter(b => b.t + T > from + T * .999 && b.t + T <= now - 1500) };
   }
   return { T: 0, bars: [] };
 }
+/* one step of a confirmed-entry plan; C = candles of the confirmation timeframe */
+function stepConf(p, k, b, T, C) {
+  const lo = Math.min(k.ref, b.l), hi = Math.max(k.ref, b.h), d = p.dir, end = b.t + T, was = k.chk, cT = TFMS[p.ctf], past = (v, up) => v && (up ? hi >= v : lo <= v);
+  p.lv.forEach((l, i) => { if (!k.lv[i] && lo <= Math.max(l.p, l.q || l.p) && hi >= Math.min(l.p, l.q || l.p)) k.lv[i] = end; });
+  k.ref = b.c; k.chk = end;
+  if (k.st === "in") { const S1 = past(k.s, d < 0), T1 = past(k.tg, d > 0); if (S1) { k.st = "sl"; k.outT = end; if (T1) k.amb = 1; } else if (T1) { k.st = "tp"; k.outT = end; } return; }
+  if (k.st === "wait") { if (lo <= p.hi && hi >= p.lo) { k.st = "area"; k.aT = end; } else { if (past(p.tp, d > 0)) { k.st = "ran"; k.outT = end; } return; } }
+  k.x = d > 0 ? Math.min(k.x || lo, lo) : Math.max(k.x || 0, hi);
+  if (past(p.sl, d < 0)) { k.st = "inv"; k.outT = end; return; }
+  const c = T > cT ? b : C.find(q => q.t + cT > was && q.t + cT <= end && Math.sign(q.c - q.o) === d);
+  if (c && Math.sign(c.c - c.o) === d) { const v = confLevels({ ...p, tf: p.ctf }, c.c, k.x); k.st = "in"; k.inT = c.t + (T > cT ? T : cT); k.e = v.e; k.s = v.s; k.tg = v.t; }
+}
+const ENDED = ["tp", "sl", "ran", "inv"];
+async function confBars(p, from) { const T = TFMS[p.ctf]; let out = [], e; for (let i = 0; i < 6; i++) { const r = (await fetchBars(p.feed, p.ctf, Math.min(1000, Math.ceil((Date.now() - from) / T) + 3), e)).filter(b => !out.length || b.t < out[0].t); if (!r.length) break; out = r.concat(out); if (out[0].t <= from) break; e = out[0].t; } return out.filter(b => b.t + T <= Date.now()); }
 function stepPlan(p, k, b, T) {
   const lo = Math.min(k.ref, b.l), hi = Math.max(k.ref, b.h), has = v => v && lo <= v && v <= hi, d = p.dir, end = b.t + T;
   p.lv.forEach((l, i) => { if (!k.lv[i] && lo <= Math.max(l.p, l.q || l.p) && hi >= Math.min(l.p, l.q || l.p)) { k.lv[i] = end; if (!d) k.st = "lvl"; } });
@@ -2465,16 +2544,17 @@ async function trackPlans() {
   if (!stateReady || trBusy || document.hidden) return; trBusy = true; let ch = false;
   try {
     for (const p of live("plan")) {
-      if (p.rev || ["tp", "sl", "ran"].includes(trk(p).st) || (!p.dir && !p.lv.length)) continue;
+      if (p.rev || ENDED.includes(trk(p).st) || (!p.dir && !p.lv.length)) continue;
       const saved = trk(p), m = trMem[p.id], k = clone(m && m.at === p.at && m.k.chk > saved.chk && m.k.st === saved.st ? m.k : saved); if (Date.now() - k.chk < 62000) continue;
       try {
-        const { T, bars } = await since(p.feed, k.chk), was = JSON.stringify([k.st, k.lv]), c0 = saved.chk;
-        for (const b of bars) { if (["tp", "sl", "ran"].includes(k.st)) break; stepPlan(p, k, b, T); }
+        let { T, bars } = await since(p.feed, k.chk, p.cf ? TFMS[p.ctf] : undefined); if (p.cf && !bars.length && Date.now() - k.chk > 864e5) ({ T, bars } = await since(p.feed, k.chk)); const C = p.cf && bars.length && k.st !== "in" ? await confBars(p, k.chk) : [], was = JSON.stringify([k.st, k.lv]), c0 = saved.chk;
+        for (const b of bars) { if (ENDED.includes(k.st)) break; p.cf ? stepConf(p, k, b, T, C) : stepPlan(p, k, b, T); }
         const q = D.plan[p.id]; if (!q || q.del || q.rev || q.at !== p.at) continue;
         trMem[p.id] = { at: p.at, k };
         if (JSON.stringify([k.st, k.lv]) !== was || k.chk - c0 > 216e5) {
           const news = k.st !== saved.st; put("trk", k); ch = true;
           if (k.outT) try { k.after = pack(await barsAfter(p), TFMS[p.tf], 110); put("trk", k); } catch (e) { }
+          if (k.st === "inv" || k.st === "ran") planAlerts(p);
           if (news) toast(`${p.name} ${dirT(p)}: ${stText(p)}${needRev(p) ? " Ready for your review in the Journal." : ""}`, 7000);
         }
       } catch (e) { }
@@ -2487,43 +2567,60 @@ setInterval(trackPlans, 20000);
 /* ---- writing an analysis ---- */
 let draft = null, picking = null;
 function planAlerts(p) {
-  for (const a of live("alert")) if (a.plan === p.id) drop("alert", a.id);
-  if (!p.al || p.del || p.rev || trk(p).st !== "wait") { drawAlerts(); return; }
-  const last = Q[p.sym]?.last ?? p.p0;
-  for (const [i, v] of (p.dir ? [p.entry] : p.lv.map(l => l.p)).entries()) if (v && Math.abs(v / last - 1) > 2e-4)
-    put("alert", armNow({ id: `pl_${p.id}_${i}`, plan: p.id, sym: p.sym, name: p.name, feeds: p.feeds, dec: p.dec, price: v, g: { a: flat(v) }, cond: "cross", rep: "once", note: p.dir ? `My ${dirT(p)} analysis: stop ${p.sl ? fmtP(p.sl, p.dec) : "not set"}, target ${p.tp ? fmtP(p.tp, p.dec) : "not set"}` : "Key level from my analysis" + (p.lv[i].n ? ": " + p.lv[i].n : ""), sound: true, push: true, url: location.protocol === "https:" ? redirectUri() : undefined, fired: 0, ord: Date.now() + i }));
+  for (const a of live("alert")) if (a.plan === p.id) drop("alert", a.id); for (const a of live("setup")) if (a.plan === p.id) drop("setup", a.id);
+  if ((!p.al && !p.al2) || p.del || p.rev || trk(p).st !== "wait") { drawAlerts(); return; }
+  const last = Q[p.sym]?.last ?? p.p0, url = location.protocol === "https:" ? redirectUri() : undefined;
+  if (p.cf && p.al2) put("setup", { id: "cf_" + p.id, kind: "conf", plan: p.id, dir: p.dir, hi: p.hi, lo: p.lo, sl: p.sl, tp: p.tp, tr: p.tr, p0: p.p0, rep: "once", sym: p.sym, name: p.name, feeds: [p.feed], dec: p.dec, tf: p.ctf, on: true, armed: p.at, sig: 0, push: true, sound: true, ord: p.at, url });
+  if (p.al) for (const [i, v] of (p.cf ? [last > p.hi ? p.hi : last < p.lo ? p.lo : 0] : p.dir ? [p.entry] : p.lv.map(l => l.p)).entries()) if (v && Math.abs(v / last - 1) > 2e-4)
+    put("alert", armNow({ id: `pl_${p.id}_${i}`, plan: p.id, sym: p.sym, name: p.name, feeds: p.feeds, dec: p.dec, price: v, g: { a: flat(v) }, cond: "cross", rep: "once", note: p.cf ? `My area for ${dirT(p)}: wait for a ${p.ctf} ${bb(p)} close` : p.dir ? `My ${dirT(p)} analysis: stop ${p.sl ? fmtP(p.sl, p.dec) : "not set"}, target ${p.tp ? fmtP(p.tp, p.dec) : "not set"}` : "Key level from my analysis" + (p.lv[i].n ? ": " + p.lv[i].n : ""), sound: true, push: true, url: location.protocol === "https:" ? redirectUri() : undefined, fired: 0, ord: Date.now() + i }));
   drawAlerts(); redraw();
 }
 function newPlan() {
   const s = sym(); if (!B.length) { toast("Wait until the chart has loaded"); return; } PV = null; drawPV();
   const ds = live("draw").filter(d => d.sym === S.id), used = d => live("plan").some(p => p.sym === S.id && p.entry === d.pts[0].p && p.sl === d.pts[2].p && p.tp === d.pts[1].p), ps = ds.filter(d => isPos(d) && !used(d)).sort((a, b) => (b.id === sel) - (a.id === sel) || b.u - a.u)[0], i = ps && posInfo(ps);
-  planDlg({ id: uid(), sym: s.id, name: s.name, feeds: s.feeds, feed: s.feeds[chartFi], dec: dec(), tf: S.tf, dir: ps ? (ps.type === "long" ? 1 : -1) : null, entry: i?.e, sl: i?.s, tp: i?.t, from: !!ps, lv: ds.filter(d => d.type === "hline" || d.type === "rect").slice(-8).map(d => ({ p: d.type === "rect" ? Math.max(d.pts[0].p, d.pts[1].p) : d.pts[0].p, q: d.type === "rect" ? Math.min(d.pts[0].p, d.pts[1].p) : 0, n: "" })).sort((a, b) => b.p - a.p), tags: [], conf: 2, why: "", al: true });
+  const zs = ds.filter(d => d.type === "hline" || d.type === "rect").map(d => { const v = d.type === "rect" ? [d.pts[0].p, d.pts[1].p] : [d.pts[0].p]; return { d, hi: Math.max(...v), lo: Math.min(...v) }; }), now = B.at(-1).c, z = zs.sort((a, b) => (b.d.id === sel) - (a.d.id === sel) || Math.min(Math.abs(a.hi - now), Math.abs(a.lo - now)) - Math.min(Math.abs(b.hi - now), Math.abs(b.lo - now)))[0], ct = ls.get("sc.ctf");
+  planDlg({ cf: 1, hi: ps ? i.e : z?.hi || 0, lo: ps || !z || z.hi === z.lo ? 0 : z.lo, zone: !ps && !!z, ctf: CTFS.includes(ct) ? ct : CTFS.includes(S.tf) ? S.tf : "4h", tr: +ls.get("sc.tr") || 3, al2: true, id: uid(), sym: s.id, name: s.name, feeds: s.feeds, feed: s.feeds[chartFi], dec: dec(), tf: S.tf, dir: ps ? (ps.type === "long" ? 1 : -1) : null, entry: i?.e, sl: i?.s, tp: 0, tp0: i?.t, from: !!ps, lv: ds.filter(d => d.type === "hline" || d.type === "rect").slice(-8).map(d => ({ p: d.type === "rect" ? Math.max(d.pts[0].p, d.pts[1].p) : d.pts[0].p, q: d.type === "rect" ? Math.min(d.pts[0].p, d.pts[1].p) : 0, n: "" })).sort((a, b) => b.p - a.p), tags: [], conf: 2, why: "", al: true });
 }
+const CTFS = ["1m", "5m", "15m", "1h", "4h", "1d"];
 const chips = (list, on, k) => `<div class="chips">${list.map(t => `<button type="button" data-${k}="${esc(t)}" aria-pressed="${on.includes(t)}">${esc(t)}</button>`).join("")}</div>`;
 const segB = (o, v, k) => `<div class="seg sg" data-sg="${k}">${(Array.isArray(o) ? o : Object.entries(o)).map(([a, t]) => `<button type="button" data-v="${a}" aria-pressed="${String(v) === a}">${t}</button>`).join("")}</div>`;
 function planDlg(x) {
-  draft = x; const last = Q[x.sym]?.last ?? B.at(-1)?.c, here = x.sym === S.id, own = [...new Set(live("plan").flatMap(p => p.tags || []))].filter(t => !BASIS.includes(t)).slice(0, 12), pf = (k, l) => `<label class="f"><span>${l}</span><span class="pk"><input id="j_${k}" type="number" inputmode="decimal" step="any" value="${x[k] || ""}">${here ? `<button type="button" class="ic" data-pick="${k}" title="Pick on the chart" aria-label="Pick ${l} on the chart">${I.hline}</button>` : ""}</span></label>`;
+  draft = x; const last = Q[x.sym]?.last ?? B.at(-1)?.c, here = x.sym === S.id, own = [...new Set(live("plan").flatMap(p => p.tags || []))].filter(t => !BASIS.includes(t)).slice(0, 12), pf = (k, l) => `<label class="f"><span>${l}</span><span class="pk"><input id="j_${k}" type="number" inputmode="decimal" step="any" value="${x[k] || ""}">${here ? `<button type="button" class="ic" data-pick="${k}" title="Pick on the chart" aria-label="Pick this price on the chart">${I.hline}</button>` : ""}</span></label>`;
   const n = live("draw").filter(d => d.sym === x.sym).length;
   dlg(`${x.ed ? "Edit" : "My"} analysis · ${x.name} ${x.tf}`, `<div class="f"><span>My decision</span>${segB([["1", "Long"], ["-1", "Short"], ["0", "Watch only"]], x.dir, "dir")}</div>
-  <div id="jP" ${x.dir ? "" : "hidden"}>${x.from ? '<p class="sm" style="margin:-4px 0 10px">Filled in from the position you drew on the chart.</p>' : ""}${pf("entry", `Entry (now ${last ? fmtP(last, x.dec) : "–"})`)}<div class="two">${pf("sl", "Stop loss")}${pf("tp", "Target")}</div><div style="display:flex;align-items:center;gap:10px;margin:-4px 0 13px"><button type="button" class="btn" id="j3" style="padding:6px 11px;font-size:13px">Set target to 3R</button><span class="sm" id="jRR"></span></div></div>
+  <div id="jP" ${x.dir ? "" : "hidden"}>${x.from ? '<p class="sm" style="margin:-4px 0 10px">Filled in from the position you drew on the chart.</p>' : ""}
+  <div class="f"><span>I enter</span>${segB([["1", "After a candle confirms"], ["0", "As soon as price touches"]], x.cf, "cf")}</div>
+  <div id="jCf" ${x.cf ? "" : "hidden"}><div class="two">${pf("hi", `My area (now ${last ? fmtP(last, x.dec) : "–"})`)}${pf("lo", "To, if it is a zone")}</div><div id="jZ" style="margin:-5px 0 12px"></div>
+  <label class="f"><span id="jCl"></span><select id="jCt">${CTFS.map(t => `<option ${t === x.ctf ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>
+  <div id="jTo" ${x.cf ? "hidden" : ""}>${pf("entry", `Entry (now ${last ? fmtP(last, x.dec) : "–"})`)}</div>
+  <div class="two">${pf("sl", `<span id="jSl"></span>`)}<div id="jTr"><label class="f"><span>Target in R</span><input id="j_tr" type="number" inputmode="decimal" step="any" min="0" value="${x.tr || ""}"></label></div></div><div class="two">${pf("tp", `<span id="jTl"></span>`)}<div class="f"><span>&nbsp;</span><button type="button" class="btn" id="j3" style="padding:9px 11px;font-size:13px">Set target to 3R</button></div></div><div class="sm" id="jRR" style="margin:-4px 0 13px"></div></div>
   <div class="f"><span>Key levels</span><div id="jL"></div><button type="button" class="btn" id="jLa" style="padding:6px 11px;font-size:13px">Add a level</button></div>
   <div class="f"><span>What is it based on? Pick all that apply</span><div id="jT">${chips([...BASIS, ...own, ...x.tags.filter(t => !BASIS.includes(t) && !own.includes(t))], x.tags, "tag")}</div><input class="in" id="jNew" maxlength="30" placeholder="Add your own and press Enter" style="margin-top:8px;padding:7px 10px"></div>
   <label class="f"><span>Why do I expect this?</span><textarea id="jW" rows="3" maxlength="2000">${esc(x.why)}</textarea></label>
   <div class="f"><span>How sure am I?</span>${segB({ 1: "Low", 2: "Medium", 3: "High" }, x.conf, "conf")}</div>
-  <label class="ck"><input type="checkbox" id="jA" ${x.al ? "checked" : ""}>Alert me when price reaches it</label>
+  <label class="ck"><input type="checkbox" id="jA" ${x.al ? "checked" : ""}>Alert me when price reaches it</label><label class="ck" id="jA2w"><input type="checkbox" id="jA2" ${x.al2 === false ? "" : "checked"}>Alert me when the candle confirms my entry</label>${pocket().ok && wVer < 5 ? '<p class="sm" id="jOld" style="margin:0 0 10px;color:var(--ac)">The confirmation alert needs the new worker.js in your charts-watcher-files repository to work with the phone locked. Until then it works while this app is open.</p>' : ""}
   <p class="sm" style="margin:0">${n ? `The chart and your ${n} drawing${n > 1 ? "s" : ""} on it are saved with this entry.` : "The chart is saved with this entry. Lines and zones you draw first are saved too."}</p>`, `<button class="btn" data-close>Cancel</button><button class="btn p" id="ok">Save analysis</button>`);
   $("#modal .scrim").onpointerdown = null; // a long form should not vanish on a stray tap
-  const num = k => +$("#j_" + k).value || 0, rr = () => { const t = { entry: num("entry"), sl: num("sl"), tp: num("tp") }, r = rrOf(t); $("#jRR").textContent = r ? `Risk to reward 1:${r.toFixed(2)}` : ""; };
+  const num = k => +$("#j_" + k).value || 0;
+  const rr = () => { // words and numbers that follow the choices above
+    const c = !!x.cf && !!x.dir, w = x.dir > 0 ? "bullish" : "bearish", sl = num("sl"), tp = num("tp"), tr = num("tr"), v = [num("hi"), num("lo") || num("hi")], hi = Math.max(...v), lo = Math.min(...v);
+    $("#jP").hidden = !x.dir; $("#jCf").hidden = !x.cf; $("#jTo").hidden = !!x.cf; $("#jTr").style.visibility = x.cf ? "" : "hidden"; $("#j3").parentNode.style.visibility = x.cf ? "hidden" : ""; $("#jA2w").hidden = !c; if ($("#jOld")) $("#jOld").hidden = !c;
+    $("#jCl").textContent = `Then enter when a candle closes ${w} on`; $("#jSl").textContent = x.cf ? "Stop (optional)" : "Stop loss"; $("#jTl").textContent = x.cf ? "Or a target price" : "Target";
+    const r = x.cf ? 0 : rr0({ entry: num("entry"), sl, tp });
+    $("#jRR").textContent = !x.cf ? (r ? `Risk to reward 1:${r.toFixed(2)}` : "") : !hi ? "" : `${x.dir > 0 ? "Long" : "Short"} when price comes to ${areaT({ hi, lo, dec: x.dec })} and a ${$("#jCt").value} candle closes ${w}. Stop: ${sl ? fmtP(sl, x.dec) : `the ${x.dir > 0 ? "low" : "high"} made in the area`}. Target: ${tp ? fmtP(tp, x.dec) : tr ? tr + "R" : "not set"}.`;
+  };
+  const zn = () => { const o = x.lv.filter(l => l.p); $("#jZ").innerHTML = o.length ? `<div class="chips">${o.map(l => `<button type="button" data-z="${x.lv.indexOf(l)}">${fmtP(l.p, x.dec)}${l.q ? " – " + fmtP(l.q, x.dec) : ""}</button>`).join("")}</div>` : ""; };
   const lv = () => { $("#jL").innerHTML = x.lv.map((l, i) => `<div class="jl"><input class="in" type="number" inputmode="decimal" step="any" data-lp="${i}" value="${l.p || ""}" aria-label="Level price">${l.q ? `<input class="in" type="number" inputmode="decimal" step="any" data-lq="${i}" value="${l.q}" aria-label="Zone bottom">` : ""}<input class="in" data-ln="${i}" maxlength="60" placeholder="e.g. support" value="${esc(l.n)}" aria-label="Level note">${here && !l.q ? `<button type="button" class="ic" data-pick="${i}" aria-label="Pick on the chart">${I.hline}</button>` : ""}<button type="button" class="ic" data-lx="${i}" aria-label="Remove level">${I.x}</button></div>`).join(""); };
-  const keep = () => { for (const k of ["entry", "sl", "tp"]) x[k] = num(k); x.why = $("#jW").value.trim(); x.al = $("#jA").checked; $("#jL").querySelectorAll("input").forEach(e => { const d = e.dataset; if (d.lp) x.lv[d.lp].p = +e.value || 0; if (d.lq) x.lv[d.lq].q = +e.value || 0; if (d.ln) x.lv[d.ln].n = e.value.trim(); }); };
-  lv(); rr(); for (const k of ["entry", "sl", "tp"]) $("#j_" + k).oninput = rr;
+  const keep = () => { for (const k of ["entry", "sl", "tp", "hi", "lo", "tr"]) x[k] = num(k); x.ctf = $("#jCt").value; x.al2 = $("#jA2").checked; x.why = $("#jW").value.trim(); x.al = $("#jA").checked; $("#jL").querySelectorAll("input").forEach(e => { const d = e.dataset; if (d.lp) x.lv[d.lp].p = +e.value || 0; if (d.lq) x.lv[d.lq].q = +e.value || 0; if (d.ln) x.lv[d.ln].n = e.value.trim(); }); };
+  lv(); zn(); rr(); for (const k of ["entry", "sl", "tp", "hi", "lo", "tr"]) $("#j_" + k).oninput = rr; $("#jCt").onchange = rr;
   $("#j3").onclick = () => { const e = num("entry"), s = num("sl"); if (!e || !s) { toast("Enter the entry and stop first"); return; } $("#j_tp").value = (e + 3 * (e - s)).toFixed(x.dec); rr(); };
   $("#jLa").onclick = () => { keep(); x.lv.push({ p: 0, q: 0, n: "" }); lv(); $("#jL").lastChild.querySelector("input").focus(); };
   const addT = () => { const v = $("#jNew").value.trim(); if (!v) return; if (!x.tags.includes(v)) x.tags.push(v); $("#jNew").value = ""; const b = [...$("#jT").querySelectorAll("[data-tag]")].find(b => b.dataset.tag === v); if (b) b.setAttribute("aria-pressed", "true"); else $("#jT .chips").insertAdjacentHTML("beforeend", `<button type="button" data-tag="${esc(v)}" aria-pressed="true">${esc(v)}</button>`); };
   $("#jNew").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); addT(); } };
   $("#modal .body").onclick = e => {
     const g = e.target.closest("[data-v]"), t = e.target.closest("[data-tag]"), k = e.target.closest("[data-pick]"), r = e.target.closest("[data-lx]");
-    if (g) { x[g.parentNode.dataset.sg] = +g.dataset.v; g.parentNode.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === g)); $("#jP").hidden = !x.dir; }
+    if (g) { x[g.parentNode.dataset.sg] = +g.dataset.v; g.parentNode.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === g)); if (g.parentNode.dataset.sg === "cf" && !x.cf) { if (!num("entry") && num("hi")) $("#j_entry").value = num("hi"); if (!num("tp") && x.tp0) $("#j_tp").value = x.tp0; } rr(); }
+    const z = e.target.closest("[data-z]"); if (z) { const l = x.lv[z.dataset.z]; $("#j_hi").value = l.p; $("#j_lo").value = l.q || ""; rr(); }
     if (t) { const v = t.dataset.tag, on = !x.tags.includes(v); x.tags = on ? [...x.tags, v] : x.tags.filter(q => q !== v); t.setAttribute("aria-pressed", on); }
     if (r) { keep(); x.lv.splice(+r.dataset.lx, 1); lv(); }
     if (k) { e.preventDefault(); keep(); const f = k.dataset.pick; closeDlg(); if (innerWidth < 760) { tab = null; drawSide(); } setTool("cur"); picking = v => { picking = null; lock(false); $("#chart").classList.remove("draw"); hint(); if (v) { if (isNaN(f)) x[f] = v; else x.lv[f].p = v; } if (x.sym === S.id) planDlg(x); }; lock(true); $("#chart").classList.add("draw"); hint(); }
@@ -2531,23 +2628,27 @@ function planDlg(x) {
   $("#ok").onclick = () => {
     addT(); keep(); x.lv = x.lv.filter(l => l.p > 0); const no = m => { toast(m, 4500); lv(); };
     if (x.dir == null) return no("Choose Long, Short or Watch only");
-    if (x.dir) { if (!x.entry) return no("Enter your entry price"); const bad = x.dir > 0 ? "A long needs its stop below the entry and its target above" : "A short needs its stop above the entry and its target below"; if ((x.sl && (x.entry - x.sl) * x.dir <= 0) || (x.tp && (x.tp - x.entry) * x.dir <= 0)) return no(bad); } else { x.entry = x.sl = x.tp = 0; if (!x.lv.length && !x.why) return no("Add a key level or write what you are watching"); }
+    if (x.dir && x.cf) {
+      if (!x.hi) return no("Enter your area"); const v = [x.hi, x.lo || x.hi]; x.hi = Math.max(...v); x.lo = Math.min(...v); x.entry = 0; const back = m => { if (x.lo === x.hi) x.lo = 0; return no(m); };
+      if (x.sl && (x.dir > 0 ? x.sl >= x.lo : x.sl <= x.hi)) return back(x.dir > 0 ? "A long needs its stop below your area" : "A short needs its stop above your area"); if (x.tp && (x.dir > 0 ? x.tp <= x.hi : x.tp >= x.lo)) return back(x.dir > 0 ? "A long needs its target above your area" : "A short needs its target below your area");
+      if (!x.tp && !(x.tr > 0)) return back("Enter a target in R, or a target price"); ls.set("sc.ctf", x.ctf); ls.set("sc.tr", x.tr);
+    } else if (x.dir) { x.cf = 0; x.hi = x.lo = 0; if (!x.entry) return no("Enter your entry price"); const bad = x.dir > 0 ? "A long needs its stop below the entry and its target above" : "A short needs its stop above the entry and its target below"; if ((x.sl && (x.entry - x.sl) * x.dir <= 0) || (x.tp && (x.tp - x.entry) * x.dir <= 0)) return no(bad); } else { x.cf = x.hi = x.lo = 0; x.entry = x.sl = x.tp = 0; if (!x.lv.length && !x.why) return no("Add a key level or write what you are watching"); }
     if (x.ed && trk(D.plan[x.id]).st !== "wait") { toast("Price has already reached it, so the plan is locked now", 5000); closeDlg(); return; }
-    const now = Date.now(), p = { ...x, at: now, made: x.made || now, p0: Q[x.sym]?.last ?? B.at(-1)?.c, ord: x.ord || -now }; delete p.ed; delete p.from;
+    const now = Date.now(), p = { ...x, at: now, made: x.made || now, p0: Q[x.sym]?.last ?? B.at(-1)?.c, ord: x.ord || -now }; delete p.ed; delete p.from; delete p.zone; delete p.tp0;
     if (here && x.tf === S.tf) p.snap = pack(B.slice(-90), TFMS[S.tf], 90); p.draws = clone(live("draw").filter(d => d.sym === x.sym).slice(-40)).map(({ u, ...d }) => d);
-    delete trMem[p.id]; put("trk", { id: p.id, st: "wait", chk: now, ref: p.p0, lv: [] }); put("plan", p); draft = null; closeDlg(); unlock(); planAlerts(p); tab = "jr"; jv = "list"; drawSide(); toast(`Saved. I will follow the price and tell you when it is time to review.`, 4500);
+    delete trMem[p.id]; put("trk", { id: p.id, st: "wait", chk: now, ref: p.p0, lv: [] }); put("plan", p); draft = null; closeDlg(); unlock(); planAlerts(p); tab = "jr"; jv = "list"; drawSide(); toast(p.cf ? `Saved. I will watch your area and the ${p.ctf} close after it.` : `Saved. I will follow the price and tell you when it is time to review.`, 4500);
   };
 }
 
 /* ---- reviewing it ---- */
 function revDlg(p) {
-  const k = trk(p), r = p.rev ? clone(p.rev) : { ok: { tp: "ok", sl: "bad", ran: "part" }[k.st] || null, took: null, exe: null, miss: null, res: null, r: 0, why: [], les: "" };
+  const k = trk(p), r = p.rev ? clone(p.rev) : { ok: { tp: "ok", sl: "bad", ran: "part", inv: "bad" }[k.st] || null, took: k.st === "inv" ? "no" : null, exe: null, miss: k.st === "inv" ? "nc" : null, res: null, r: 0, why: [], les: "" };
   const draw = () => {
     const yes = r.took === "yes" || r.took === "chg", bad = r.ok === "bad", L = bad ? WHYBAD : r.ok === "ok" ? WHYOK : [...WHYBAD, ...WHYOK];
     $("#rv").innerHTML = `<div class="anv" style="background:var(--pan2);border:0"><b>What price did</b><div class="sm" style="margin-top:3px">${esc(stText(p))}</div></div>
     <div class="f"><span>Was my analysis correct?</span>${segB({ ok: "Correct", part: "Partly", bad: "Wrong", none: "Never triggered" }, r.ok, "ok")}</div>
     ${r.ok && r.ok !== "none" ? `<div class="f"><span>Did I take the trade?</span>${segB({ yes: "Yes, as planned", chg: "Yes, changed it", no: "No" }, r.took, "took")}</div>
-    ${yes ? `<div class="f"><span>How did I execute it?</span>${segB(EXE, r.exe, "exe")}</div><div class="f"><span>My result</span><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${segB({ w: "Profit", l: "Loss", b: "Break-even" }, r.res, "res")}${r.res === "w" || r.res === "l" ? `<input class="in" id="rR" type="number" min="0" step="any" inputmode="decimal" value="${r.r || ""}" style="width:84px;padding:6px 9px" aria-label="Result in R"> R` : ""}</div></div>` : r.took === "no" ? `<div class="f"><span>Why not?</span>${segB(MISS, r.miss, "miss")}</div>` : ""}
+    ${yes ? `<div class="f"><span>How did I execute it?</span>${segB(p.cf ? EXE : but(EXE, "noc"), r.exe, "exe")}</div><div class="f"><span>My result</span><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${segB({ w: "Profit", l: "Loss", b: "Break-even" }, r.res, "res")}${r.res === "w" || r.res === "l" ? `<input class="in" id="rR" type="number" min="0" step="any" inputmode="decimal" value="${r.r || ""}" style="width:84px;padding:6px 9px" aria-label="Result in R"> R` : ""}</div></div>` : r.took === "no" ? `<div class="f"><span>Why not?</span>${segB(p.cf ? MISS : but(MISS, "nc"), r.miss, "miss")}</div>` : ""}
     <div class="f"><span>${bad ? "What went wrong?" : r.ok === "ok" ? "What worked?" : "What mattered?"}</span>${chips([...L, ...r.why.filter(t => !L.includes(t))], r.why, "why")}</div>` : ""}
     <label class="f"><span>Lesson for next time</span><textarea id="rL" rows="3" maxlength="2000">${esc(r.les)}</textarea></label>`;
   };
@@ -2570,10 +2671,11 @@ function revDlg(p) {
 function revLines(r) { const o = [OKT[r.ok]]; if (r.took) o.push(TOOK[r.took]); if (r.exe) o.push(EXE[r.exe]); if (r.miss) o.push(MISS[r.miss]); return o; }
 const resR = r => r.res === "w" ? r.r : r.res === "l" ? -r.r : r.res === "b" ? 0 : null;
 function planView(id) {
-  const p = D.plan[id]; if (!p || p.del) return; const g = grp(p), k = trk(p), f = v => v ? fmtP(v, p.dec) : "–", r = p.rev;
+  const p = D.plan[id]; if (!p || p.del) return; const g = grp(p), k = trk(p), V = lvOf(p), f = v => v ? fmtP(v, p.dec) : "–", r = p.rev;
   dlg(`${p.name} ${p.tf} · ${jDate(p.made)}`, `<canvas id="jC" style="width:100%;height:${innerWidth < 760 ? 220 : 320}px;border-radius:8px;display:block" role="img" aria-label="Chart when the analysis was made and what followed"></canvas><div class="sm" style="margin:6px 0 12px">Dashed line: when I wrote it. Shaded: what came after.</div>
   <div><span class="jd" style="background:${dirC(p)}">${dirT(p)}</span> <span class="sm">${CONF[p.conf]} confidence${p.at - p.made > 6e4 ? `, changed ${jDate(p.at)}` : ""}</span></div>
-  ${p.dir ? `<div class="kv k3"><div><small>Entry</small><b>${f(p.entry)}</b></div><div><small>Stop</small><b>${f(p.sl)}</b></div><div><small>Target${rrOf(p) ? `, ${rrOf(p).toFixed(1)}R` : ""}</small><b>${f(p.tp)}</b></div></div>` : ""}
+  ${p.cf ? `<h4 class="jh">My entry rule</h4><div>Price comes to <b>${areaT(p)}</b>, then a <b>${p.ctf}</b> candle closes <b>${bb(p)}</b>.</div>` : ""}
+  ${p.dir ? `<div class="kv k3"><div><small>Entry</small><b>${p.cf && !V.entry ? "On confirmation" : f(V.entry)}</b></div><div><small>Stop</small><b>${p.cf && !V.sl ? (p.dir > 0 ? "Low in area" : "High in area") : f(V.sl)}</b></div><div><small>Target${rrOf(p) ? `, ${rrOf(p).toFixed(1)}R` : ""}</small><b>${V.tp ? f(V.tp) : p.cf && p.tr ? p.tr + "R" : "–"}</b></div></div>` : ""}
   ${p.lv.length ? `<h4 class="jh">Key levels</h4>${p.lv.map((l, i) => `<div class="jlv"><b>${f(l.p)}${l.q ? " – " + f(l.q) : ""}</b> ${esc(l.n)}<span class="sm">${k.lv[i] ? "reached " + jDate(k.lv[i]) : ""}</span></div>`).join("")}` : ""}
   ${p.tags.length ? `<h4 class="jh">Based on</h4><div>${p.tags.map(esc).join(", ")}</div>` : ""}${p.why ? `<h4 class="jh">Why I expected it</h4><div class="jt">${esc(p.why)}</div>` : ""}
   <h4 class="jh">What price did</h4><div>${esc(stText(p))}</div>
@@ -2601,8 +2703,9 @@ const pvOn = () => PV && PV.sym === S.id;
 function paintPV(c, g, W, H) {
   if (!pvOn() || !B.length) return; const p = PV, x0 = X(p.at, g), k = trk(p); c.save(); c.font = "600 11.5px system-ui,sans-serif"; c.textBaseline = "middle";
   c.strokeStyle = css("--ac"); c.setLineDash([4, 4]); c.beginPath(); c.moveTo(x0, 0); c.lineTo(x0, H); c.stroke(); c.fillStyle = css("--ac"); c.fillText("My analysis", x0 + 6, H - 14);
-  for (const [v, t, col] of [[p.tp, "Target", "--up"], [p.sl, "Stop", "--dn"], [p.entry, "Entry", "--ac"]]) { const y = v && Y(v); if (!y) continue; c.strokeStyle = c.fillStyle = css(col); c.lineWidth = 1.5; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(x0, y); c.lineTo(W, y); c.stroke(); c.setLineDash([]); c.fillText(`${t} ${fmtP(v, p.dec)}`, x0 + 6, y - 9); }
-  for (const [t, v] of [[k.inT, p.entry], [k.outT, k.st === "sl" ? p.sl : p.tp]]) { const y = t && v && Y(v); if (!y) continue; c.fillStyle = css("--tx"); c.beginPath(); c.arc(X(t, g), y, 4.5, 0, 7); c.fill(); } c.restore();
+  const V = lvOf(p); if (p.cf) { const a = Y(p.hi), b = Y(p.lo); if (a != null && b != null) { c.setLineDash([]); c.fillStyle = rgba(css(p.dir > 0 ? "--up" : "--dn"), .2); c.fillRect(x0, a - 1, W, b - a + 2); c.fillStyle = css(p.dir > 0 ? "--up" : "--dn"); c.fillText("My area", x0 + 6, b + 11); } }
+  for (const [v, t, col] of [[V.tp, "Target", "--up"], [V.sl, "Stop", "--dn"], [V.entry, "Entry", "--ac"]]) { const y = v && Y(v); if (!y) continue; c.strokeStyle = c.fillStyle = css(col); c.lineWidth = 1.5; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(x0, y); c.lineTo(W, y); c.stroke(); c.setLineDash([]); c.fillText(`${t} ${fmtP(v, p.dec)}`, x0 + 6, y - 9); }
+  for (const [t, v] of [[k.inT, V.entry], [k.outT, k.st === "sl" || k.st === "inv" ? V.sl : V.tp]]) { const y = t && v && Y(v); if (!y) continue; c.fillStyle = css("--tx"); c.beginPath(); c.arc(X(t, g), y, 4.5, 0, 7); c.fill(); } c.restore();
 }
 
 /* ---- the Journal tab ---- */
@@ -2614,15 +2717,15 @@ function jHead() {
   ${live("plan").length ? `<div class="jf"><select class="in" id="jSy" aria-label="Symbol"><option value="">All symbols</option>${syms.map(s => `<option value="${s[0]}" ${s[0] === jS ? "selected" : ""}>${esc(s[1])}</option>`).join("")}</select><select class="in" id="jDa" aria-label="Period">${[["all", "All time"], [30, "Last 30 days"], [90, "Last 90 days"], [365, "Last year"]].map(o => `<option value="${o[0]}" ${String(o[0]) === String(jD) ? "selected" : ""}>${o[1]}</option>`).join("")}</select></div>` : ""}`;
 }
 function jRow(p) {
-  const g = grp(p), r = p.rev, c = r ? { ok: "--up", part: "--ac", bad: "--dn", none: "--mut" }[r.ok] : g === "rev" ? "--ac" : "--mut", s = r ? OKT[r.ok] : g === "rev" ? "Review it" : g === "run" ? "Running" : "Waiting", x = r && resR(r);
-  return `<div class="row" data-jp="${p.id}" role="button" tabindex="0"><div class="g"><div class="n">${esc(p.name)} ${p.tf} <span style="color:${p.dir ? dirC(p) : "var(--mut)"}">${dirT(p)}</span></div><small>${jDate(p.made)}${p.entry ? `, entry ${fmtP(p.entry, p.dec)}` : ""}${r ? `<br>${revLines(r).slice(1).join(", ")}` : g === "rev" ? `<br>${{ tp: "Target reached first", sl: "Stop reached first", ran: "Left without your entry", lvl: "Key level reached", in: "Entry reached" }[trk(p).st]}` : ""}</small></div><div class="r"><b style="color:var(${c});font-size:13px">${s}</b>${x != null && x !== false ? `<br><small class="${x > 0 ? "up" : x < 0 ? "dn" : ""}">${fR(x)}</small>` : ""}</div></div>`;
+  const g = grp(p), r = p.rev, c = r ? { ok: "--up", part: "--ac", bad: "--dn", none: "--mut" }[r.ok] : g === "rev" ? "--ac" : "--mut", s = r ? OKT[r.ok] : g === "rev" ? "Review it" : g === "run" ? "Running" : g === "area" ? "In my area" : "Waiting", x = r && resR(r);
+  return `<div class="row" data-jp="${p.id}" role="button" tabindex="0"><div class="g"><div class="n">${esc(p.name)} ${p.tf} <span style="color:${p.dir ? dirC(p) : "var(--mut)"}">${dirT(p)}</span></div><small>${jDate(p.made)}${p.cf ? `<br>${areaT(p)}, then ${p.ctf} ${bb(p)} close${trk(p).e ? `<br>Entered ${fmtP(trk(p).e, p.dec)}` : ""}` : p.entry ? `, entry ${fmtP(p.entry, p.dec)}` : ""}${r ? `<br>${revLines(r).slice(1).join(", ")}` : g === "rev" ? `<br>${{ tp: "Target reached first", sl: "Stop reached first", ran: "Left without your entry", inv: "Area broke, no confirmation", lvl: "Key level reached", in: "Entry reached" }[trk(p).st]}` : ""}</small></div><div class="r"><b style="color:var(${c});font-size:13px">${s}</b>${x != null && x !== false ? `<br><small class="${x > 0 ? "up" : x < 0 ? "dn" : ""}">${fR(x)}</small>` : ""}</div></div>`;
 }
 function drawJr() {
   if (tab !== "jr") return; const L = jSel(), pane = $("#pane"); let h = jHead();
   if (!live("plan").length) h += `<div class="sm" style="padding:10px 4px;font-size:13px">Mark your levels on the chart, then save your analysis here. The app follows the price, and when your plan plays out you record if you were right, if you took the trade, and how you executed it. Results then shows your strengths and weaknesses.</div>`;
   else if (jv === "res") h += jRes(L);
   else {
-    for (const [g, t] of [["rev", "Ready to review"], ["run", "Running"], ["wait", "Waiting for price"]]) { const a = L.filter(p => grp(p) === g); if (a.length) h += `<h4 class="jh">${t} (${a.length})</h4>` + a.map(jRow).join(""); }
+    for (const [g, t] of [["rev", "Ready to review"], ["area", "In my area, waiting for the candle"], ["run", "Running"], ["wait", "Waiting for price"]]) { const a = L.filter(p => grp(p) === g); if (a.length) h += `<h4 class="jh">${t} (${a.length})</h4>` + a.map(jRow).join(""); }
     const d = L.filter(p => p.rev); if (d.length) { const e = d.filter(p => !jG || (jG === "miss" ? p.rev.miss === "hes" : p.rev.ok === jG)); h += `<h4 class="jh">Reviewed (${d.length})</h4><select class="in" id="jGr" aria-label="Show" style="padding:6px 8px;font-size:14px;margin-bottom:4px"><option value="">All reviewed</option>${[["ok", "Correct"], ["part", "Partly correct"], ["bad", "Wrong"], ["none", "Never triggered"], ["miss", "Hesitated and missed"]].map(o => `<option value="${o[0]}" ${o[0] === jG ? "selected" : ""}>${o[1]}</option>`).join("")}</select>` + (e.slice(0, jN).map(jRow).join("") || '<div class="sm" style="padding:8px">None in this group.</div>') + (e.length > jN ? '<button class="btn w" id="jMo">Show more</button>' : ""); }
     if (!L.length) h += '<div class="sm" style="padding:10px 4px">Nothing for this symbol and period.</div>'; else h += '<button class="btn w" id="jCs" style="margin-top:12px">Export journal as CSV</button>';
   }
@@ -2630,30 +2733,32 @@ function drawJr() {
   const on = (i, f) => { const e = $(i); if (e) e.onchange = () => { f(e.value); jN = 40; drawJr(); }; }; on("#jSy", v => jS = v); on("#jDa", v => jD = v); on("#jGr", v => jG = v);
   if ($("#jMo")) $("#jMo").onclick = () => { jN += 40; drawJr(); }; if ($("#jCs")) $("#jCs").onclick = () => jCsv(L);
 }
-const MINN = 5;
+const MINN = 5, sumR = a => a.reduce((t, p) => t + (resR(p.rev) ?? 0), 0);
 function jStats(L) {
   const J = L.filter(p => p.rev && p.rev.ok !== "none"), acc = a => a.length ? a.filter(p => p.rev.ok === "ok").length / a.length * 100 : 0, sum = (a, f) => a.reduce((s, p) => s + (f(p) ?? 0), 0);
   const G = (title, f) => { const m = new Map(); for (const p of J) for (const k of [].concat(f(p))) if (k) m.set(k, [...(m.get(k) || []), p]); return { title, rows: [...m].map(([k, a]) => ({ k, n: a.length, acc: acc(a), r: sum(a, planR), rn: a.filter(p => planR(p) != null).length })).sort((a, b) => b.n - a.n) }; };
   const taken = J.filter(p => p.rev.took !== "no" && p.dir), miss = J.filter(p => p.rev.miss === "hes");
-  return { J, acc: acc(J), taken, miss, trades: J.filter(p => p.dir), exec: taken.filter(p => p.rev.took === "yes" && p.rev.exe === "conf"), real: sum(taken, p => resR(p.rev)), plan: sum(J, planR), missR: sum(miss, planR), missOk: miss.filter(p => p.rev.ok === "ok").length, groups: [G("What it was based on", p => p.tags), G("Direction", p => p.dir > 0 ? "Long" : p.dir < 0 ? "Short" : "Watch only"), G("How sure I was", p => p.conf ? CONF[p.conf] + " confidence" : ""), G("Symbol", p => p.name), G("Timeframe", p => p.tf)] };
+  return { J, acc: acc(J), taken, miss, trades: J.filter(p => p.dir && p.rev.miss !== "nc"), nc: J.filter(p => p.rev.miss === "nc"), noc: taken.filter(p => p.rev.exe === "noc"), exec: taken.filter(p => p.rev.took === "yes" && p.rev.exe === "conf"), real: sum(taken, p => resR(p.rev)), plan: sum(J, planR), missR: sum(miss, planR), missOk: miss.filter(p => p.rev.ok === "ok").length, groups: [G("What it was based on", p => p.tags), G("Direction", p => p.dir > 0 ? "Long" : p.dir < 0 ? "Short" : "Watch only"), G("How sure I was", p => p.conf ? CONF[p.conf] + " confidence" : ""), G("Confirmation candle", p => p.cf ? p.ctf : ""), G("Symbol", p => p.name), G("Timeframe", p => p.tf)] };
 }
 function jRes(L) {
   const s = jStats(L), n = s.J.length; if (!n) return `<div class="sm" style="padding:10px 4px;font-size:13px">Results appear after your first review${L.some(needRev) ? ". You have entries ready to review now." : "."}</div>`;
   const pc = (a, b) => b ? Math.round(a / b * 100) + "%" : "–", box = (t, v, x) => `<div><small>${t}</small><b>${v}</b><small>${x}</small></div>`, none = L.filter(p => p.rev?.ok === "none").length;
   const all = s.groups.flatMap(g => g.rows), big = all.filter(r => r.n >= MINN), good = big.filter(r => r.acc >= 55 && r.acc >= s.acc + 7).sort((a, b) => b.acc - a.acc).slice(0, 4), weak = big.filter(r => r.acc <= 50 && r.acc <= s.acc - 7).sort((a, b) => a.acc - b.acc).slice(0, 4), li = r => `<li><b>${esc(r.k)}</b>: right ${Math.round(r.acc)}% of ${r.n}</li>`;
-  const ex = []; if (s.trades.length >= MINN) { const c = s.exec.length / (s.taken.length || 1); if (s.taken.length >= MINN && c >= .7) good.push({ x: `Execution: ${pc(s.exec.length, s.taken.length)} of trades taken as planned, with confidence` }); if (s.taken.length >= MINN && c < .5) weak.push({ x: `Execution: only ${pc(s.exec.length, s.taken.length)} of trades taken as planned, with confidence` }); if (s.miss.length / s.trades.length >= .2) weak.push({ x: `Hesitation: ${s.miss.length} of ${s.trades.length} trades missed` }); }
+  const ex = []; if (s.trades.length >= MINN) { const c = s.exec.length / (s.taken.length || 1); if (s.taken.length >= MINN && c >= .7) good.push({ x: `Execution: ${pc(s.exec.length, s.taken.length)} of trades taken as planned, with confidence` }); if (s.taken.length >= MINN && c < .5) weak.push({ x: `Execution: only ${pc(s.exec.length, s.taken.length)} of trades taken as planned, with confidence` }); if (s.noc.length / s.trades.length >= .15) weak.push({ x: `Patience: entered before confirmation in ${s.noc.length} of ${s.taken.length} trades` }); if (s.miss.length / s.trades.length >= .2) weak.push({ x: `Hesitation: ${s.miss.length} of ${s.trades.length} trades missed` }); }
   const ul = a => `<ul class="jul">${a.map(r => r.x ? `<li>${r.x}</li>` : li(r)).join("")}</ul>`, why = new Map(); for (const p of s.J) for (const w of p.rev.why) if (WHYBAD.includes(w)) why.set(w, (why.get(w) || 0) + 1);
   return `<div class="kv" style="margin-top:12px">${box("Analysis correct", pc(s.J.filter(p => p.rev.ok === "ok").length, n), `${s.J.filter(p => p.rev.ok === "ok").length} of ${n}, ${s.J.filter(p => p.rev.ok === "part").length} partly`)}${box("Trades taken", pc(s.taken.length, s.trades.length), `${s.taken.length} of ${s.trades.length}`)}${box("Executed well", pc(s.exec.length, s.taken.length), "as planned, confident")}${box("Hesitated, missed", s.miss.length, `${s.missOk} of them correct`)}${box("My result", fR(s.real), "trades I took")}${box("If I followed every plan", fR(s.plan), "before costs")}</div>
   ${s.miss.length && s.missR ? `<div class="anv">Trades you missed by hesitating would have ${s.missR > 0 ? "made" : "lost"} <b class="${s.missR > 0 ? "up" : "dn"}">${Math.abs(s.missR).toFixed(1)}R</b> in total, before costs.</div>` : ""}
+  ${s.nc.length ? `<div class="anv">Waiting for confirmation kept you out of <b>${s.nc.length}</b> ${s.nc.length > 1 ? "analyses" : "analysis"} where no candle confirmed. That is your rule working.</div>` : ""}
+  ${s.noc.length ? `<div class="anv">You entered before confirmation <b>${s.noc.length}</b> time${s.noc.length > 1 ? "s" : ""}, with a total result of <b class="${sumR(s.noc) >= 0 ? "up" : "dn"}">${fR(sumR(s.noc))}</b>.</div>` : ""}
   ${n < 20 ? `<div class="sm" style="margin-bottom:10px">Based on ${n} review${n > 1 ? "s" : ""}. Treat this as a first hint; it becomes dependable after about 20 to 30.</div>` : ""}
   <div class="anv"><b class="up">Strengths</b>${good.length ? ul(good) : `<div class="sm" style="margin-top:4px">Nothing stands out yet. A group needs at least ${MINN} reviews.</div>`}</div><div class="anv"><b class="dn">Weaknesses</b>${weak.length ? ul(weak) : `<div class="sm" style="margin-top:4px">Nothing stands out yet. A group needs at least ${MINN} reviews.</div>`}</div>
   ${why.size ? `<h4 class="jh">What went wrong most</h4><ul class="jul">${[...why].sort((a, b) => b[1] - a[1]).slice(0, 5).map(w => `<li>${esc(w[0])}: ${w[1]} time${w[1] > 1 ? "s" : ""}</li>`).join("")}</ul>` : ""}
   ${s.groups.filter(g => g.rows.length).map(g => `<h4 class="jh">${g.title}</h4><table class="jtb"><tr><th></th><th>Reviews</th><th>Correct</th><th>Plan result</th></tr>${g.rows.map(r => `<tr><td>${esc(r.k)}</td><td>${r.n}</td><td>${Math.round(r.acc)}%</td><td class="${r.r > 0 ? "up" : r.r < 0 ? "dn" : ""}">${r.rn ? fR(r.r) : "–"}</td></tr>`).join("")}</table>`).join("")}
-  <div class="sm" style="margin-top:12px">Partly correct does not count as correct. ${none ? `${none} that never triggered ${none > 1 ? "are" : "is"} left out. ` : ""}Plan result counts entries where price reached your entry, then your stop or target.</div>`;
+  <div class="sm" style="margin-top:12px">Partly correct does not count as correct. ${none ? `${none} that never triggered ${none > 1 ? "are" : "is"} left out. ` : ""}Plan result counts entries that were reached or confirmed, then reached your stop or target.</div>`;
 }
 function jCsv(L) {
   const q = v => { let t = String(v ?? ""); if (typeof v === "string" && /^[=+@-]/.test(t)) t = "'" + t; return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
-  const rows = [["Date", "Symbol", "Timeframe", "Decision", "Entry", "Stop", "Target", "Planned R", "Key levels", "Based on", "Confidence", "Why", "What price did", "Analysis", "Trade", "Execution", "Why not taken", "My result R", "Plan result R", "Reasons", "Lesson"], ...L.map(p => { const r = p.rev || { why: [] }, x = p.rev ? resR(r) : null, y = planR(p); return [jDate(p.made), p.name, p.tf, dirT(p), p.entry || "", p.sl || "", p.tp || "", rrOf(p) ? +rrOf(p).toFixed(2) : "", p.lv.map(l => l.p + (l.q ? "–" + l.q : "") + (l.n ? " " + l.n : "")).join("; "), p.tags.join("; "), CONF[p.conf], p.why, stText(p), OKT[r.ok] || "Not reviewed", TOOK[r.took], EXE[r.exe], MISS[r.miss], x ?? "", y == null ? "" : +y.toFixed(2), r.why.join("; "), r.les]; })];
+  const rows = [["Date", "Symbol", "Timeframe", "Decision", "My area", "Confirmation", "Entry", "Stop", "Target", "Planned R", "Key levels", "Based on", "Confidence", "Why", "What price did", "Analysis", "Trade", "Execution", "Why not taken", "My result R", "Plan result R", "Reasons", "Lesson"], ...L.map(p => { const r = p.rev || { why: [] }, x = p.rev ? resR(r) : null, y = planR(p); return [jDate(p.made), p.name, p.tf, dirT(p), p.cf ? areaT(p) : "", p.cf ? `${p.ctf} ${bb(p)} close` : "", lvOf(p).entry || "", lvOf(p).sl || "", lvOf(p).tp || "", rrOf(p) ? +rrOf(p).toFixed(2) : "", p.lv.map(l => l.p + (l.q ? "–" + l.q : "") + (l.n ? " " + l.n : "")).join("; "), p.tags.join("; "), CONF[p.conf], p.why, stText(p), OKT[r.ok] || "Not reviewed", TOOK[r.took], EXE[r.exe], MISS[r.miss], x ?? "", y == null ? "" : +y.toFixed(2), r.why.join("; "), r.les]; })];
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + rows.map(r => r.map(q).join(",")).join("\r\n")], { type: "text/csv" })); a.download = `my-analysis-journal-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
